@@ -475,10 +475,14 @@ const buildDynamicPortalPayload = async (db, madrasa) => {
           resolvedAddress,
         logo: settings?.branding?.logo || madrasa.logo || "/portal/school.png",
         footerLogo:
-          settings?.branding?.footerLogo ||
+          (settings?.branding?.footerLogo &&
+          settings.branding.footerLogo !== "/whitelogo.png"
+            ? settings.branding.footerLogo
+            : "") ||
           settings?.branding?.logo ||
           madrasa.logo ||
-          "/whitelogo.png",
+          "/portal/school.png",
+        headerBanner: settings?.branding?.headerBanner || "",
       },
       contact: {
         ...(settings.contact || {}),

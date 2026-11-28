@@ -464,6 +464,7 @@ const routeDefinitions = [
   ["/api/hifz", "hifz"],
   ["/api", "donation"],
   ["/api", "ledgerEntry"],
+  ["/api", "finance"],
   ["/api/accounting-reports", "accountingReport"]
 ];
 

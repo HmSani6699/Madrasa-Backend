@@ -1,6 +1,7 @@
 const root = process.cwd();
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const authService = require(`${root}/services/auth.service`);
+const { ensureSingleMadrasaCode } = require(`${root}/services/madrasaCode.service`);
 const { ObjectId } = require("mongodb");
 
 const toObjectId = (id) => {
@@ -16,6 +17,9 @@ const buildAuthSessionPayload = async (db, user) => {
   let madrasa = null;
   if (madrasaObjectId) {
     madrasa = await db.collection("madrasas").findOne({ _id: madrasaObjectId });
+    if (madrasa && !madrasa.madrasa_code) {
+      madrasa = await ensureSingleMadrasaCode(db, madrasa);
+    }
   }
 
   const userPayload = {
@@ -24,7 +28,8 @@ const buildAuthSessionPayload = async (db, user) => {
     email: user.email || "",
     role,
     madrasa_id: user.madrasa_id,
-    madrasa_slug: madrasa ? madrasa.slug : ""
+    madrasa_slug: madrasa ? madrasa.slug : "",
+    madrasa_code: madrasa ? (madrasa.madrasa_code || "") : ""
   };
 
   let guardianChildren;

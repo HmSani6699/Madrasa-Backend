@@ -3,6 +3,9 @@ const root = process.cwd();
 const { ObjectId } = require("mongodb");
 const Joi = require("joi");
 const validate = require(`${root}/middleware/validate`);
+const authMiddleware = require(`${root}/middleware/authenticate`);
+const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
+const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 
 const mongo = require(`${root}/services/mongo-crud`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
@@ -506,8 +509,83 @@ const getStudentPortalData = async (req, res) => {
   }
 };
 
+const getStudentStats = async (req, res) => {
+  const { db } = await mongoConnect();
+  try {
+    const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
+
+    const [totalStudents, totalStaff, totalSubjects, classes, studentCountAgg] =
+      await Promise.all([
+        db.collection("students").countDocuments({
+          madrasa_id: madrasaFilter,
+          admissionStatus: { $ne: "Inactive" },
+        }),
+        db.collection("staff").countDocuments({
+          madrasa_id: madrasaFilter,
+          status: { $ne: "Inactive" },
+        }),
+        db.collection("subjects").countDocuments({
+          madrasa_id: madrasaFilter,
+          status: { $ne: "inactive" },
+        }),
+        db
+          .collection("classes")
+          .find({ madrasa_id: madrasaFilter, status: { $ne: "inactive" } })
+          .sort({ name: 1 })
+          .toArray(),
+        db
+          .collection("students")
+          .aggregate([
+            {
+              $match: {
+                madrasa_id: madrasaFilter,
+                admissionStatus: { $ne: "Inactive" },
+              },
+            },
+            {
+              $group: {
+                _id: { $toString: "$class_id" },
+                count: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+
+    const countByClassId = new Map(
+      studentCountAgg.map((row) => [String(row._id || ""), row.count || 0])
+    );
+
+    const classDistribution = classes.map((cls) => ({
+      classId: cls._id.toString(),
+      className: cls.name || "Class",
+      count: countByClassId.get(cls._id.toString()) || 0,
+    }));
+
+    res.status(200).json({
+      success: true,
+      data: {
+        totalStudents,
+        totalStaff,
+        totalSubjects,
+        classDistribution,
+      },
+    });
+  } catch (error) {
+    console.error("Student Stats Error:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // Routes
 router.get("/students", getAllStudents);
+router.get(
+  "/students/stats",
+  authMiddleware,
+  tenantMiddleware,
+  rbacMiddleware(["admin", "mohtamim", "talimat", "accountant", "teacher", "super_admin"]),
+  getStudentStats
+);
 router.get("/portal/student/:id", getStudentPortalData); // Profile/Portal route
 router.get("/students/:id", getStudentById);
 router.post("/students", validate(studentSchema), createStudent);

@@ -1,6 +1,10 @@
 const root = process.cwd();
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const authService = require(`${root}/services/auth.service`);
+const {
+  getNextMadrasaCode,
+  ensureAllMadrasaCodes
+} = require(`${root}/services/madrasaCode.service`);
 const { ObjectId } = require("mongodb");
 
 const getSubscriptionDefaults = (plan, billingCycle) => {
@@ -71,9 +75,13 @@ const madrasaController = {
         finalBillingDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
       }
 
-      // 3. Create Madrasa Payload
+      // 3. Assign unique sequential madrasa code & create payload
+      await ensureAllMadrasaCodes(db);
+      const madrasaCode = await getNextMadrasaCode(db);
+
       const slug = madrasaName.toLowerCase().trim().replace(/ /g, "-").replace(/[^\w-]+/g, "");
       const madrasaPayload = {
+        madrasa_code: madrasaCode,
         name: madrasaName,
         slug: slug,
         address: address || "",
@@ -118,6 +126,7 @@ const madrasaController = {
         message: "Madrasa and Admin created successfully.",
         data: {
           madrasaId: madrasaId,
+          madrasa_code: madrasaCode,
           adminId: userResult.insertedId,
           madrasaName: madrasaName
         }
@@ -135,6 +144,7 @@ const madrasaController = {
   getAllMadrasas: async (req, res) => {
     const { db } = await mongoConnect();
     try {
+      await ensureAllMadrasaCodes(db);
       const madrasas = await db.collection("madrasas").find().toArray();
 
       // Enhance madrasas with dynamic statistics (student count and admin user details)
