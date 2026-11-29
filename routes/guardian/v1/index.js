@@ -756,11 +756,13 @@ const getChildSubjects = async (req, res) => {
         : [],
       child.class_id
         ? db
-            .collection("class_syllabi")
+            .collection("syllabuses")
             .find({
               madrasa_id: madrasaFilter,
               class_id: idFilter(child.class_id),
+              status: { $ne: "inactive" },
             })
+            .sort({ updated_at: -1, created_at: -1 })
             .toArray()
         : [],
     ]);
@@ -781,7 +783,13 @@ const getChildSubjects = async (req, res) => {
       : [];
     const staffMap = Object.fromEntries(staffDocs.map((s) => [s._id.toString(), s.name]));
 
-    const syllabusBySub = new Map(syllabi.map((sy) => [String(sy.subject_id), sy]));
+    const syllabusBySub = new Map();
+    syllabi.forEach((sy) => {
+      const key = String(sy.subject_id);
+      if (!syllabusBySub.has(key)) {
+        syllabusBySub.set(key, sy);
+      }
+    });
 
     const data = subjects.map((sub) => {
       const tid = teacherIdBySubject.get(sub._id.toString());
@@ -814,12 +822,31 @@ const getChildRoutine = async (req, res) => {
   try {
     const { db } = await mongoConnect();
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
-    const { children } = await resolveGuardianAndChildren(db, req.user);
+    const madrasaOid = toObjectId(req.user.madrasa_id);
+    const [{ children }, madrasaDoc] = await Promise.all([
+      resolveGuardianAndChildren(db, req.user),
+      madrasaOid ? db.collection("madrasas").findOne({ _id: madrasaOid }) : null,
+    ]);
     const { child, denied } = pickTargetChild(children, req.query.student_id);
 
     if (denied) return res.status(403).json({ success: false, message: "Access denied" });
+
+    const madrasaPayload = madrasaDoc
+      ? {
+          id: madrasaDoc._id.toString(),
+          name: madrasaDoc.name || "",
+          logo: madrasaDoc.logo || "",
+          address: madrasaDoc.address || "",
+          phone: madrasaDoc.phone || madrasaDoc.contact || "",
+          email: madrasaDoc.email || "",
+        }
+      : null;
+
     if (!child || !child.class_id) {
-      return res.status(200).json({ success: true, data: { routines: [], child: child || null } });
+      return res.status(200).json({
+        success: true,
+        data: { routines: [], child: child || null, madrasa: madrasaPayload },
+      });
     }
 
     const routineQuery = {
@@ -848,25 +875,58 @@ const getChildRoutine = async (req, res) => {
       teacherIds.length ? db.collection("staff").find({ _id: { $in: teacherIds } }).toArray() : [],
     ]);
 
-    const subMap = Object.fromEntries(subDocs.map((s) => [s._id.toString(), s.name]));
-    const staffMap = Object.fromEntries(staffDocs.map((s) => [s._id.toString(), s.name]));
+    const subMap = Object.fromEntries(
+      subDocs.map((s) => [s._id.toString(), { name: s.name, code: s.code || "" }])
+    );
+    const staffMap = Object.fromEntries(
+      staffDocs.map((s) => [
+        s._id.toString(),
+        {
+          name: s.name,
+          photo: s.photo || s.image || "",
+          designation: s.designation || "",
+        },
+      ])
+    );
 
-    const formatted = routines.map((r) => ({
-      id: r._id.toString(),
-      day: r.day === "Saturdy" ? "Saturday" : r.day,
-      periods: (r.periods || []).map((p) => ({
-        startTime: p.startTime,
-        endTime: p.endTime,
-        subject: subMap[String(p.subject_id)] || "Subject",
-        teacher: staffMap[String(p.teacher_id)] || "Teacher",
-        roomNumber: p.roomNumber || "",
-      })),
-    }));
+    const formatted = routines.map((r) => {
+      const normalizedDay = String(r.day || "").trim();
+      const dayKey = normalizedDay === "Saturdy" ? "Saturday" : normalizedDay;
+      const sortedPeriods = [...(r.periods || [])].sort((a, b) =>
+        String(a.startTime || "").localeCompare(String(b.startTime || ""))
+      );
+      return {
+        id: r._id.toString(),
+        day: dayKey,
+        periods: sortedPeriods.map((p) => {
+          const sub = subMap[String(p.subject_id)];
+          const staff = staffMap[String(p.teacher_id)];
+          return {
+            startTime: p.startTime || "",
+            endTime: p.endTime || "",
+            subject: sub?.name || "বিষয়",
+            subjectCode: sub?.code || "",
+            teacher: staff?.name || "নির্ধারিত নয়",
+            teacherPhoto: staff?.photo || "",
+            teacherDesignation: staff?.designation || "",
+            roomNumber: p.roomNumber || "",
+          };
+        }),
+      };
+    });
 
     res.status(200).json({
       success: true,
       data: {
-        child: { id: child.id, name: child.name, class: child.class, section: child.section },
+        madrasa: madrasaPayload,
+        child: {
+          id: child.id,
+          name: child.name,
+          class: child.class,
+          section: child.section,
+          roll: child.roll || "",
+          photo: child.photo || "",
+        },
         routines: formatted,
       },
     });
