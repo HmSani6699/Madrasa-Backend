@@ -462,6 +462,8 @@ const routeDefinitions = [
   ["/api/boarding", "boarding"],
   ["/api/transport", "transport"],
   ["/api/hifz", "hifz"],
+  ["/api/guardian", "guardian"],
+  ["/api/teacher", "teacher"],
   ["/api", "donation"],
   ["/api", "ledgerEntry"],
   ["/api", "finance"],

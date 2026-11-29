@@ -54,11 +54,23 @@ const buildAuthSessionPayload = async (db, user) => {
       userPayload.id = parent._id.toString();
       userPayload.guardian_id = parent._id;
       userPayload.name = parent.fatherName || parent.motherName || user.username;
+      userPayload.fatherName = parent.fatherName || "";
+      userPayload.motherName = parent.motherName || "";
+      userPayload.fatherOccupation = parent.fatherOccupation || "";
+      userPayload.motherOccupation = parent.motherOccupation || "";
       userPayload.phone = parent.contact || user.username;
+      userPayload.contact = parent.contact || user.username;
+      userPayload.motherContact = parent.motherContact || "";
+      userPayload.emergencyContact = parent.emergencyContact || "";
       userPayload.email = parent.email || user.email || "";
       userPayload.address = parent.address || "";
       userPayload.occupation = parent.fatherOccupation || parent.motherOccupation || "";
       userPayload.photo = parent.fatherPhoto || parent.motherPhoto || "";
+      userPayload.fatherPhoto = parent.fatherPhoto || "";
+      userPayload.motherPhoto = parent.motherPhoto || "";
+      userPayload.guardianNID = parent.guardianNID || "";
+      userPayload.status = parent.status || "active";
+      userPayload.created_at = parent.created_at || user.created_at || null;
 
       const students = await db.collection("students").find({
         guardian_id: { $in: [parent._id, parent._id.toString()] }
@@ -100,7 +112,16 @@ const buildAuthSessionPayload = async (db, user) => {
           roll_number: st.roll_number || "",
           student_id: st.student_id || "",
           photo: st.photo || "",
-          admissionStatus: st.admissionStatus || "Active"
+          gender: st.gender || "",
+          bloodGroup: st.bloodGroup || "",
+          dateOfBirth: st.dateOfBirth || null,
+          academicYear: st.academicYear || "",
+          admissionDate: st.admissionDate || null,
+          admissionStatus: st.admissionStatus || "Active",
+          pendingDue: Number(st.pendingDue) || 0,
+          boarding: st.boarding || null,
+          transport: st.transport || null,
+          hostel: st.hostel || null
         };
       });
     } else {
