@@ -18,7 +18,7 @@ const safeObjectId = (id) => {
 const routineSchema = Joi.object({
     routine_id: Joi.string().allow(null, "").optional(),
     class_id: Joi.string().required(),
-    section_id: Joi.string().required(),
+    section_id: Joi.string().allow(null, "").optional(),
     day: Joi.string().valid("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Saturdy").required(),
     overwrite: Joi.boolean().optional(),
     periods: Joi.array().items(
@@ -27,7 +27,7 @@ const routineSchema = Joi.object({
             endTime: Joi.string().required(),
             subject_id: Joi.string().required(),
             teacher_id: Joi.string().required(),
-            roomNumber: Joi.string().allow("")
+            roomNumber: Joi.string().allow("", null)
         })
     ).min(1).required()
 });
@@ -38,7 +38,7 @@ const createOrUpdateRoutine = async (req, res) => {
     try {
         const { routine_id, class_id, section_id, day, periods, overwrite } = req.body;
 
-        if (!class_id || !section_id || !day || !periods || !periods.length) {
+        if (!class_id || !day || !periods || !periods.length) {
             return res.status(400).json({ success: false, message: "Missing required fields" });
         }
 
@@ -48,8 +48,8 @@ const createOrUpdateRoutine = async (req, res) => {
             { _id: safeObjectId(routine_id), madrasa_id: madrasaQuery } :
             {
                 class_id: { $in: [class_id, safeObjectId(class_id)].filter(Boolean) },
-                section_id: { $in: [section_id, safeObjectId(section_id)].filter(Boolean) },
-                day,
+                ...(section_id ? { section_id: { $in: [section_id, safeObjectId(section_id)].filter(Boolean) } } : {}),
+                day: { $in: [day, day === "Saturday" ? "Saturdy" : day] },
                 madrasa_id: madrasaQuery
             };
 
@@ -76,22 +76,26 @@ const createOrUpdateRoutine = async (req, res) => {
         updatedPeriods.sort((a, b) => a.startTime.localeCompare(b.startTime));
 
         const updateDocs = {
-            class_id,
-            section_id,
+            class_id: String(class_id),
+            section_id: section_id ? String(section_id) : "",
             day,
             periods: updatedPeriods,
-            madrasa_id: req.user.madrasa_id,
+            madrasa_id: String(req.user.madrasa_id),
             updated_at: Date.now()
         };
 
-        const result = await db.collection("class_routines").updateOne(
-            query,
-            {
-                $set: updateDocs,
-                $setOnInsert: { created_at: Date.now() }
-            },
-            { upsert: true }
-        );
+        let result;
+        if (existing) {
+            result = await db.collection("class_routines").updateOne(
+                { _id: existing._id },
+                { $set: updateDocs }
+            );
+        } else {
+            result = await db.collection("class_routines").insertOne({
+                ...updateDocs,
+                created_at: Date.now()
+            });
+        }
 
         res.status(200).json({ success: true, message: "Routine updated successfully", data: result });
     } catch (error) {
@@ -187,11 +191,39 @@ const getAllRoutines = async (req, res) => {
 
             // Try multiple ID formats for population
             const doc = await db.collection(coll).findOne({
-                $or: [{ _id: id }, { _id: stringId }, { _id: safeObjectId(stringId) }]
+                $or: [{ _id: id }, { _id: stringId }, { _id: safeObjectId(stringId) }].filter(Boolean)
             });
 
-            if (doc) cache[cacheKey][stringId] = doc;
-            return doc;
+            let sanitized = doc;
+            if (doc && coll === "staff") {
+                sanitized = {
+                    _id: doc._id,
+                    name: doc.name || "",
+                    designation: doc.designation || "Teacher",
+                    role: doc.role || "Teacher",
+                    image: doc.image || doc.photo || null,
+                    photo: doc.photo || doc.image || null,
+                };
+            } else if (doc && coll === "subjects") {
+                sanitized = {
+                    _id: doc._id,
+                    name: doc.name || "",
+                    code: doc.code || "",
+                };
+            } else if (doc && coll === "classes") {
+                sanitized = {
+                    _id: doc._id,
+                    name: doc.name || "",
+                };
+            } else if (doc && coll === "sections") {
+                sanitized = {
+                    _id: doc._id,
+                    name: doc.name || "",
+                };
+            }
+
+            if (sanitized) cache[cacheKey][stringId] = sanitized;
+            return sanitized;
         };
 
         let resultData = [];
