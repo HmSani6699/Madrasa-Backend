@@ -328,14 +328,7 @@
 // ===============================================
 
 
-const path = require("path");
 
-// Existing API routes remain unchanged
-
-// Serve frontend static files
-app.use(express.static(
-  path.join(__dirname, "../frontend/dist")
-));
 
 // Existing dynamic routes and
 // SPA fallback should come after static serving
@@ -348,6 +341,16 @@ const cors = require("cors");
 const app = express();
 
 global.app = app;
+
+
+const path = require("path");
+
+// Existing API routes remain unchanged
+
+// Serve frontend static files
+app.use(express.static(
+  path.join(__dirname, "../frontend/dist")
+));
 
 /* =========================
    APP CONFIGURATION
