@@ -6,6 +6,7 @@ const authMiddleware = require(`${root}/middleware/authenticate`);
 const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
+const { getMohtamimDashboard } = require("./mohtamimDashboard");
 
 const getMadrasaFilter = (madrasaId) => {
   if (!madrasaId) return madrasaId;
@@ -149,6 +150,12 @@ router.get(
   "/finance/overview",
   rbacMiddleware(["admin", "mohtamim", "accountant", "talimat", "super_admin"]),
   getFinancialOverview
+);
+
+router.get(
+  "/finance/mohtamim-dashboard",
+  rbacMiddleware(["admin", "mohtamim", "accountant", "talimat", "super_admin"]),
+  getMohtamimDashboard
 );
 
 module.exports = router;
