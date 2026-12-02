@@ -25,7 +25,11 @@ const buildAuthSessionPayload = async (db, user) => {
   const userPayload = {
     _id: user._id,
     username: user.username,
+    name: user.name || user.username || "",
     email: user.email || "",
+    phone: user.phone || "",
+    avatar: user.avatar || user.photo || "",
+    photo: user.photo || user.avatar || "",
     role,
     madrasa_id: user.madrasa_id,
     madrasa_slug: madrasa ? madrasa.slug : "",
@@ -65,7 +69,9 @@ const buildAuthSessionPayload = async (db, user) => {
       userPayload.email = parent.email || user.email || "";
       userPayload.address = parent.address || "";
       userPayload.occupation = parent.fatherOccupation || parent.motherOccupation || "";
-      userPayload.photo = parent.fatherPhoto || parent.motherPhoto || "";
+      const guardianPhoto = parent.fatherPhoto || parent.motherPhoto || user.avatar || user.photo || "";
+      userPayload.photo = guardianPhoto;
+      userPayload.avatar = guardianPhoto;
       userPayload.fatherPhoto = parent.fatherPhoto || "";
       userPayload.motherPhoto = parent.motherPhoto || "";
       userPayload.guardianNID = parent.guardianNID || "";
@@ -127,6 +133,31 @@ const buildAuthSessionPayload = async (db, user) => {
     } else {
       guardianChildren = [];
     }
+  } else if (role === "student") {
+    const refObjectId = toObjectId(user.reference_id);
+    let studentProfile = null;
+
+    if (refObjectId) {
+      studentProfile = await db.collection("students").findOne({ _id: refObjectId });
+    }
+    if (!studentProfile) {
+      studentProfile = await db.collection("students").findOne({ userId: user._id });
+    }
+
+    if (studentProfile) {
+      const fullName =
+        [studentProfile.firstName, studentProfile.lastName].filter(Boolean).join(" ").trim() ||
+        studentProfile.name ||
+        user.name ||
+        user.username;
+      const studentPhoto = studentProfile.photo || user.avatar || user.photo || "";
+      userPayload.student_id = studentProfile._id;
+      userPayload.name = fullName;
+      userPayload.phone = studentProfile.phone || studentProfile.mobile || user.phone || "";
+      userPayload.email = studentProfile.email || user.email || "";
+      userPayload.avatar = studentPhoto;
+      userPayload.photo = studentPhoto;
+    }
   } else if (["teacher", "talimat", "accountant", "staff", "admin", "mohtamim"].includes(role)) {
     const refObjectId = toObjectId(user.reference_id);
     let staffProfile = null;
@@ -138,16 +169,41 @@ const buildAuthSessionPayload = async (db, user) => {
       staffProfile = await db.collection("staff").findOne({ userId: user._id });
     }
 
+    let portalSettings = null;
+    if (["admin", "mohtamim"].includes(role) && madrasaObjectId) {
+      portalSettings = await db.collection("portal_settings").findOne({
+        madrasa_id: { $in: [madrasaObjectId, madrasaObjectId.toString()] }
+      });
+    }
+
+    const portalAdminName = portalSettings?.profile?.adminName || "";
+    const portalAdminPhoto = portalSettings?.profile?.adminPhoto || "";
+
     if (staffProfile) {
+      const resolvedAvatar =
+        staffProfile.photo ||
+        user.avatar ||
+        user.photo ||
+        (["admin", "mohtamim"].includes(role) ? portalAdminPhoto : "") ||
+        "";
       userPayload.staff_id = staffProfile._id;
-      userPayload.name = staffProfile.name || user.name || user.username;
+      userPayload.name = staffProfile.name || user.name || portalAdminName || user.username;
       userPayload.phone = staffProfile.phone || user.phone || "";
       userPayload.email = staffProfile.email || user.email || "";
-      if (staffProfile.photo) {
-        userPayload.avatar = staffProfile.photo;
-      }
+      userPayload.avatar = resolvedAvatar;
+      userPayload.photo = resolvedAvatar;
     } else {
-      userPayload.name = user.name || user.username;
+      const resolvedAvatar =
+        user.avatar ||
+        user.photo ||
+        (["admin", "mohtamim"].includes(role) ? portalAdminPhoto : "") ||
+        "";
+      userPayload.name =
+        user.name ||
+        (["admin", "mohtamim"].includes(role) ? portalAdminName : "") ||
+        user.username;
+      userPayload.avatar = resolvedAvatar;
+      userPayload.photo = resolvedAvatar;
     }
   }
 

@@ -564,8 +564,13 @@ const updateTeacherProfile = async (req, res) => {
 
     if (dbUser) {
       const userUpdates = { updated_at: Date.now() };
+      if (req.body.name !== undefined) userUpdates.name = req.body.name;
       if (req.body.email !== undefined) userUpdates.email = req.body.email;
       if (req.body.phone !== undefined) userUpdates.phone = req.body.phone;
+      if (req.body.photo !== undefined) {
+        userUpdates.avatar = req.body.photo || "";
+        userUpdates.photo = req.body.photo || "";
+      }
       await db.collection("users").updateOne({ _id: dbUser._id }, { $set: userUpdates });
     }
 

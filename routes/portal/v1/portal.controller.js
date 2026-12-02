@@ -760,6 +760,45 @@ const portalController = {
         await db.collection("madrasas").updateOne({ _id: madrasaId }, { $set: madrasaUpdates });
       }
 
+      // Keep logged-in admin/mohtamim user (and linked staff profile) synced with profile changes
+      const profilePayload = cleanSettings?.profile;
+      const currentUserId = toObjectId(req.user?.userId);
+      if (profilePayload && currentUserId) {
+        const dbUser = await db.collection("users").findOne({ _id: currentUserId });
+        if (dbUser) {
+          const userUpdates = {};
+          const staffUpdates = {};
+
+          if (typeof profilePayload.adminName === "string" && profilePayload.adminName.trim()) {
+            const cleanAdminName = profilePayload.adminName.trim();
+            userUpdates.name = cleanAdminName;
+            staffUpdates.name = cleanAdminName;
+          }
+          if (profilePayload.adminPhoto !== undefined) {
+            const cleanAdminPhoto = profilePayload.adminPhoto || "";
+            userUpdates.avatar = cleanAdminPhoto;
+            userUpdates.photo = cleanAdminPhoto;
+            staffUpdates.photo = cleanAdminPhoto;
+          }
+          if (profilePayload.phone !== undefined) {
+            userUpdates.phone = profilePayload.phone || "";
+            staffUpdates.phone = profilePayload.phone || "";
+          }
+
+          if (Object.keys(userUpdates).length > 0) {
+            userUpdates.updated_at = new Date();
+            await db.collection("users").updateOne({ _id: dbUser._id }, { $set: userUpdates });
+          }
+
+          if (Object.keys(staffUpdates).length > 0) {
+            const refStaffId = toObjectId(dbUser.reference_id);
+            const staffQuery = refStaffId ? { _id: refStaffId } : { userId: dbUser._id };
+            staffUpdates.updated_at = Date.now();
+            await db.collection("staff").updateOne(staffQuery, { $set: staffUpdates });
+          }
+        }
+      }
+
       const refreshedMadrasa = await db.collection("madrasas").findOne({ _id: madrasaId });
       const payload = await buildDynamicPortalPayload(db, refreshedMadrasa);
 

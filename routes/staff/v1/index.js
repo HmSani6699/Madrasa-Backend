@@ -102,6 +102,14 @@ const syncStaffUserAccount = async (db, { existingStaff = null, payload, madrasa
       updated_at: Date.now()
     };
 
+    if (payload.name !== undefined) {
+      userUpdate.name = payload.name;
+    }
+    if (payload.photo !== undefined) {
+      userUpdate.avatar = payload.photo || "";
+      userUpdate.photo = payload.photo || "";
+    }
+
     if (trimmedPassword.length > 0) {
       userUpdate.password = await authService.hashPassword(trimmedPassword);
     }
