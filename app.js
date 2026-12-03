@@ -534,7 +534,9 @@ app.use((err, req, res, next) => {
   }
 
   const statusCode =
-    err.message === "Not allowed by CORS" ? 403 : 500;
+    err.message === "Not allowed by CORS"
+      ? 403
+      : err.status || err.statusCode || 500;
 
   res.status(statusCode).json({
     success: false,

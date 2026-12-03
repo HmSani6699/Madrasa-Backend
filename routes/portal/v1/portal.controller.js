@@ -720,7 +720,17 @@ const portalController = {
 
       const incoming = req.body || {};
       // Strip derived/immutable fields before storing
-      const { _id, madrasa_id: _mid, madrasa: _m, ...cleanSettings } = incoming;
+      const {
+        _id,
+        madrasa_id: _mid,
+        madrasa: _m,
+        stats: _stats,
+        students: _students,
+        teachers: _teachers,
+        curriculum: _curriculum,
+        admission_form: _admissionForm,
+        ...cleanSettings
+      } = incoming;
 
       await db.collection("portal_settings").updateOne(
         { madrasa_id: madrasaId },
@@ -729,6 +739,13 @@ const portalController = {
             ...cleanSettings,
             madrasa_id: madrasaId,
             updated_at: new Date(),
+          },
+          $unset: {
+            stats: "",
+            students: "",
+            teachers: "",
+            curriculum: "",
+            admission_form: "",
           },
           $setOnInsert: {
             created_at: new Date(),
