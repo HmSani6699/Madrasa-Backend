@@ -9,8 +9,7 @@ const mongoConnect = require(`${root}/services/mongo-connect`);
 const authMiddleware = require(`${root}/middleware/authenticate`);
 const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 
-router.use(authMiddleware);
-router.use(tenantMiddleware);
+router.use("/transactions", authMiddleware, tenantMiddleware);
 
 const getMadrasaFilter = (madrasaId) => {
   if (!madrasaId) return madrasaId;

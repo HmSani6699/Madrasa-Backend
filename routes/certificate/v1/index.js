@@ -9,8 +9,7 @@ const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
 
-router.use(authMiddleware);
-router.use(tenantMiddleware);
+router.use(["/print-templates", "/cards", "/certificates"], authMiddleware, tenantMiddleware);
 
 const staffRoles = ["admin", "mohtamim", "talimat", "teacher", "accountant", "super_admin"];
 

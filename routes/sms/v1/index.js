@@ -15,8 +15,7 @@ const {
 } = require(`${root}/services/sms.service`);
 
 // Apply protection and tenant check
-router.use(authMiddleware);
-router.use(tenantMiddleware);
+router.use("/sms", authMiddleware, tenantMiddleware);
 
 const smsSettingsSchema = Joi.object({
   admission: Joi.boolean().required(),

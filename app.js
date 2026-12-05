@@ -474,6 +474,7 @@ const routeDefinitions = [
   ["/api/reviews", "review"],
   ["/api/contact", "contact"],
   ["/api/additional-services", "additionalService"],
+  ["/api/plans", "plan"],
   ["/api/tutorial-videos", "tutorialVideo"],
   ["/api/boarding", "boarding"],
   ["/api/transport", "transport"],

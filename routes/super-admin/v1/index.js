@@ -1,4 +1,6 @@
 const router = require("express").Router();
+const dashboardController = require("./dashboard.controller");
+const settingsController = require("./settings.controller");
 const madrasaController = require("./madrasa.controller");
 const plansController = require("./plans.controller");
 const smsController = require("./sms.controller");
@@ -13,6 +15,16 @@ const rbacMiddleware = require("../../../middleware/rbacMiddleware");
 router.use(authMiddleware);
 router.use(rbacMiddleware(['super_admin']));
 
+// Super Admin Dashboard Analytics
+router.get("/dashboard", dashboardController.getDashboardOverview);
+
+// Super Admin Settings & Profile Routes
+router.get("/settings", settingsController.getSettings);
+router.put("/settings/profile", settingsController.updateProfile);
+router.patch("/settings/profile", settingsController.updateProfile);
+router.put("/settings/password", settingsController.changePassword);
+router.put("/settings/system", settingsController.updateSystemSettings);
+
 // Madrasas Management Routes
 router.post("/madrasas", madrasaController.createMadrasa);
 router.get("/madrasas", madrasaController.getAllMadrasas);
@@ -24,6 +36,7 @@ router.get("/plans", plansController.getAllPlans);
 router.get("/plans/:id", plansController.getPlanById);
 router.post("/plans", plansController.createPlan);
 router.put("/plans/:id", plansController.updatePlan);
+router.patch("/plans/:id/status", plansController.togglePlanStatus);
 router.delete("/plans/:id", plansController.deletePlan);
 
 // SMS Wallet & Recharges Configuration Routes

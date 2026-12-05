@@ -8,8 +8,7 @@ const mongoConnect = require(`${root}/services/mongo-connect`);
 const authMiddleware = require(`${root}/middleware/authenticate`);
 const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 
-router.use(authMiddleware);
-router.use(tenantMiddleware);
+router.use("/accounts", authMiddleware, tenantMiddleware);
 
 // Joi Schema
 const accountSchema = Joi.object({
