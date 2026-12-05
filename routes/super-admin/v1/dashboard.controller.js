@@ -163,7 +163,7 @@ const dashboardController = {
         const status = normalizeStatus(m.status);
         const plan = normalizePlanLabel(m);
         const sub = m.subscription || {};
-        const studentLimit = Number(sub.studentLimit || 150);
+        const studentLimit = Number(sub.studentLimit !== undefined ? sub.studentLimit : 150);
         const price = Number(sub.price || 0);
         const billingCycle = String(sub.billingCycle || "monthly").toLowerCase();
         const monthlyEq = getMonthlyEquivalentPrice(m);
@@ -186,7 +186,9 @@ const dashboardController = {
           blockedMadrasas += 1;
         }
 
-        totalStudentCapacity += studentLimit;
+        if (studentLimit > 0) {
+          totalStudentCapacity += studentLimit;
+        }
         totalSmsWalletBalance += Number(m.smsWalletBalance || 0);
 
         if (billingHealth.category === "overdue") overdueCount += 1;

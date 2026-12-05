@@ -10,6 +10,11 @@ const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 const mongo = require(`${root}/services/mongo-crud`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const {
+  checkStudentCapacity,
+  resolveMadrasaEntitlements,
+  getMadrasaUsageCounts
+} = require(`${root}/services/subscription.service`);
+const {
   syncStudentBoardingFromAdmission,
   getMadrasaFilter,
 } = require(`${root}/routes/boarding/v1/helpers`);
@@ -254,18 +259,22 @@ const createStudent = async (req, res) => {
     const madrasaId = req.user.madrasa_id ? new ObjectId(req.user.madrasa_id) : null;
 
     if (madrasaId) {
-      const madrasa = await db.collection("madrasas").findOne({ _id: madrasaId });
-      if (!madrasa) {
-        return res.status(404).json({ success: false, message: "Madrasa not found." });
+      const capacity = await checkStudentCapacity(db, madrasaId, 1);
+      if (capacity.notFound) {
+        return res.status(404).json({ success: false, message: capacity.message });
       }
-
-      const planLimit = madrasa.subscription?.studentLimit || 150;
-      const currentStudentsCount = await db.collection("students").countDocuments({ madrasa_id: madrasaId });
-
-      if (currentStudentsCount >= planLimit) {
+      if (!capacity.allowed) {
         return res.status(403).json({
           success: false,
-          message: `Subscription capacity limit exceeded! Your current plan allows up to ${planLimit} students. You currently have ${currentStudentsCount} registered. Please contact Super Admin to upgrade your subscription.`
+          message: capacity.message,
+          limitDetails: {
+            category: "student",
+            limit: capacity.limit,
+            current: capacity.current,
+            adding: capacity.adding,
+            baseLimit: capacity.baseLimit,
+            addonLimit: capacity.addonLimit
+          }
         });
       }
     }
@@ -513,8 +522,11 @@ const getStudentStats = async (req, res) => {
   const { db } = await mongoConnect();
   try {
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
+    const madrasaOid = req.user.madrasa_id && ObjectId.isValid(req.user.madrasa_id)
+      ? new ObjectId(req.user.madrasa_id)
+      : null;
 
-    const [totalStudents, totalStaff, totalSubjects, classes, studentCountAgg] =
+    const [totalStudents, totalStaff, usageCounts, madrasaDoc, totalSubjects, classes, studentCountAgg] =
       await Promise.all([
         db.collection("students").countDocuments({
           madrasa_id: madrasaFilter,
@@ -524,6 +536,8 @@ const getStudentStats = async (req, res) => {
           madrasa_id: madrasaFilter,
           status: { $ne: "Inactive" },
         }),
+        madrasaOid ? getMadrasaUsageCounts(db, madrasaOid) : Promise.resolve({ students: 0, teachers: 0, staff: 0 }),
+        madrasaOid ? db.collection("madrasas").findOne({ _id: madrasaOid }) : Promise.resolve(null),
         db.collection("subjects").countDocuments({
           madrasa_id: madrasaFilter,
           status: { $ne: "inactive" },
@@ -552,6 +566,8 @@ const getStudentStats = async (req, res) => {
           .toArray(),
       ]);
 
+    const entitlements = madrasaDoc ? await resolveMadrasaEntitlements(db, madrasaDoc) : null;
+
     const countByClassId = new Map(
       studentCountAgg.map((row) => [String(row._id || ""), row.count || 0])
     );
@@ -567,6 +583,9 @@ const getStudentStats = async (req, res) => {
       data: {
         totalStudents,
         totalStaff,
+        totalTeachers: usageCounts.teachers,
+        totalNonTeacherStaff: usageCounts.staff,
+        entitlements,
         totalSubjects,
         classDistribution,
       },

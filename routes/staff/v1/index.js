@@ -10,6 +10,7 @@ const authService = require(`${root}/services/auth.service`);
 
 const mongo = require(`${root}/services/mongo-crud`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
+const { checkStaffCapacity, isTeacherRole } = require(`${root}/services/subscription.service`);
 
 // Helper to safely parse MongoDB ObjectId
 const parseObjectId = (id) => (ObjectId.isValid(id) ? new ObjectId(id) : null);
@@ -192,6 +193,27 @@ const createStaff = async (req, res) => {
     const payload = req.body;
     const madrasaId = req.user.madrasa_id ? new ObjectId(req.user.madrasa_id) : null;
 
+    if (madrasaId) {
+      const capacity = await checkStaffCapacity(db, madrasaId, payload.role);
+      if (capacity.notFound) {
+        return res.status(404).json({ success: false, message: capacity.message });
+      }
+      if (!capacity.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: capacity.message,
+          limitDetails: {
+            category: capacity.category,
+            limit: capacity.limit,
+            current: capacity.current,
+            adding: capacity.adding,
+            baseLimit: capacity.baseLimit,
+            addonLimit: capacity.addonLimit
+          }
+        });
+      }
+    }
+
     // 1. Create User Identity (using email and/or phone when password is provided)
     const userSync = await syncStaffUserAccount(db, { payload, madrasaId });
     if (userSync.errorStatus) {
@@ -348,6 +370,32 @@ const updateStaff = async (req, res) => {
 
     if (!hasTenantAccess(req, existingStaff)) {
       return res.status(403).json({ success: false, message: "Access denied. Staff belongs to different madrasa." });
+    }
+
+    const nextRole = payload.role || existingStaff.role;
+    const nextStatus = payload.status || existingStaff.status || "Active";
+    const wasInactive = String(existingStaff.status || "Active").toLowerCase() === "inactive";
+    const willBeActive = String(nextStatus).toLowerCase() !== "inactive";
+    const categoryChanged = isTeacherRole(nextRole) !== isTeacherRole(existingStaff.role);
+
+    if (existingStaff.madrasa_id && willBeActive && (wasInactive || categoryChanged)) {
+      const capacity = await checkStaffCapacity(db, existingStaff.madrasa_id, nextRole, {
+        excludeStaffId: staffId
+      });
+      if (!capacity.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: capacity.message,
+          limitDetails: {
+            category: capacity.category,
+            limit: capacity.limit,
+            current: capacity.current,
+            adding: capacity.adding,
+            baseLimit: capacity.baseLimit,
+            addonLimit: capacity.addonLimit
+          }
+        });
+      }
     }
 
     // Prepare update object
@@ -520,6 +568,32 @@ const deleteStaff = async (req, res) => {
 
     if (!hasTenantAccess(req, existingStaff)) {
       return res.status(403).json({ success: false, message: "Access denied. Staff belongs to different madrasa." });
+    }
+
+    const nextRole = payload.role || existingStaff.role;
+    const nextStatus = payload.status || existingStaff.status || "Active";
+    const wasInactive = String(existingStaff.status || "Active").toLowerCase() === "inactive";
+    const willBeActive = String(nextStatus).toLowerCase() !== "inactive";
+    const categoryChanged = isTeacherRole(nextRole) !== isTeacherRole(existingStaff.role);
+
+    if (existingStaff.madrasa_id && willBeActive && (wasInactive || categoryChanged)) {
+      const capacity = await checkStaffCapacity(db, existingStaff.madrasa_id, nextRole, {
+        excludeStaffId: staffId
+      });
+      if (!capacity.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: capacity.message,
+          limitDetails: {
+            category: capacity.category,
+            limit: capacity.limit,
+            current: capacity.current,
+            adding: capacity.adding,
+            baseLimit: capacity.baseLimit,
+            addonLimit: capacity.addonLimit
+          }
+        });
+      }
     }
 
     const result = await mongo.deleteData(db, "staff", { _id: staffId });

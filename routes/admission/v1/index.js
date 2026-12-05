@@ -10,6 +10,7 @@ const authService = require(`${root}/services/auth.service`);
 
 const mongo = require(`${root}/services/mongo-crud`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
+const { checkStudentCapacity } = require(`${root}/services/subscription.service`);
 const {
     syncStudentBoardingFromAdmission,
     getMadrasaFilter,
@@ -87,21 +88,25 @@ const createAdmission = async (req, res) => {
         let guardianId = null;
         let guardianUserId = null;
 
-        // Enforce student limit based on subscription plan capacity
+        // Enforce student limit based on subscription plan capacity + per-madrasa add-ons
         if (madrasaId) {
-            const madrasa = await db.collection("madrasas").findOne({ _id: madrasaId });
-            if (!madrasa) {
-                return res.status(404).json({ success: false, message: "Madrasa not found." });
-            }
-
-            const planLimit = madrasa.subscription?.studentLimit || 150;
-            const currentStudentsCount = await db.collection("students").countDocuments({ madrasa_id: madrasaId });
             const newStudentsCount = payload.students ? payload.students.length : 0;
-
-            if (currentStudentsCount + newStudentsCount > planLimit) {
+            const capacity = await checkStudentCapacity(db, madrasaId, newStudentsCount);
+            if (capacity.notFound) {
+                return res.status(404).json({ success: false, message: capacity.message });
+            }
+            if (!capacity.allowed) {
                 return res.status(403).json({
                     success: false,
-                    message: `Subscription capacity limit exceeded! Your current plan allows up to ${planLimit} students. You currently have ${currentStudentsCount} registered, and you tried to add ${newStudentsCount}. Please contact Super Admin to upgrade your subscription.`
+                    message: capacity.message,
+                    limitDetails: {
+                        category: "student",
+                        limit: capacity.limit,
+                        current: capacity.current,
+                        adding: capacity.adding,
+                        baseLimit: capacity.baseLimit,
+                        addonLimit: capacity.addonLimit
+                    }
                 });
             }
         }

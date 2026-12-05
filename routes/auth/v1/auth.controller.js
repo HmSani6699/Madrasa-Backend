@@ -2,6 +2,7 @@ const root = process.cwd();
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const authService = require(`${root}/services/auth.service`);
 const { ensureSingleMadrasaCode } = require(`${root}/services/madrasaCode.service`);
+const { resolveMadrasaEntitlements } = require(`${root}/services/subscription.service`);
 const { ObjectId } = require("mongodb");
 
 const toObjectId = (id) => {
@@ -19,6 +20,30 @@ const buildAuthSessionPayload = async (db, user) => {
     madrasa = await db.collection("madrasas").findOne({ _id: madrasaObjectId });
     if (madrasa && !madrasa.madrasa_code) {
       madrasa = await ensureSingleMadrasaCode(db, madrasa);
+    }
+    if (madrasa) {
+      const entitlements = await resolveMadrasaEntitlements(db, madrasa);
+      madrasa = {
+        ...madrasa,
+        plan: entitlements.planName,
+        subscription: {
+          ...(madrasa.subscription || {}),
+          planId: entitlements.planId,
+          plan: entitlements.planName,
+          planSlug: entitlements.planSlug,
+          billingCycle: entitlements.billingCycle,
+          basePrice: entitlements.basePrice,
+          addonPrice: entitlements.addonPrice,
+          price: entitlements.price,
+          baseLimits: entitlements.baseLimits,
+          addons: entitlements.addons,
+          studentLimit: entitlements.limits.students,
+          teacherLimit: entitlements.limits.teachers,
+          staffLimit: entitlements.limits.staff,
+          nextBillingDate: entitlements.nextBillingDate,
+          status: entitlements.status
+        }
+      };
     }
   }
 

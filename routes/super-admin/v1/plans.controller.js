@@ -1,16 +1,24 @@
 const root = process.cwd();
 const mongoConnect = require(`${root}/services/mongo-connect`);
+const {
+  normalizeLimit,
+  normalizePlanSlug,
+  normalizePlanDocument
+} = require(`${root}/services/subscription.service`);
 const { ObjectId } = require("mongodb");
 
 const seedPlans = async (db) => {
   const defaultPlans = [
     {
       name: "বেসিক",
+      slug: "basic",
       priceMonthly: 950,
       priceYearly: 9462,
       studentLimit: 100,
+      teacherLimit: 5,
+      staffLimit: 3,
       description: "ছোট প্রতিষ্ঠানের জন্য",
-      features: ["১০০ ছাত্র", "৫ ইউজার", "বেসিক রিপোর্ট", "ইমেইল সাপোর্ট"],
+      features: ["১০০ ছাত্র", "৫ শিক্ষক", "৩ স্টাফ", "বেসিক রিপোর্ট", "ইমেইল সাপোর্ট"],
       icon: "Rocket",
       isPopular: false,
       badgeText: "সবচেয়ে জনপ্রিয়",
@@ -21,11 +29,14 @@ const seedPlans = async (db) => {
     },
     {
       name: "স্ট্যান্ডার্ড",
+      slug: "standard",
       priceMonthly: 1450,
       priceYearly: 14442,
       studentLimit: 200,
+      teacherLimit: 12,
+      staffLimit: 6,
       description: "মাঝারি প্রতিষ্ঠানের জন্য",
-      features: ["২০০ ছাত্র", "১৫ ইউজার", "এসএমএস ২,০০০", "এডভান্সড রিপোর্ট"],
+      features: ["২০০ ছাত্র", "১২ শিক্ষক", "৬ স্টাফ", "এসএমএস ২,০০০", "এডভান্সড রিপোর্ট"],
       icon: "Sparkles",
       isPopular: true,
       badgeText: "সবচেয়ে জনপ্রিয়",
@@ -36,11 +47,14 @@ const seedPlans = async (db) => {
     },
     {
       name: "প্রিমিয়াম",
+      slug: "premium",
       priceMonthly: 2450,
       priceYearly: 24402,
       studentLimit: 500,
+      teacherLimit: 30,
+      staffLimit: 15,
       description: "বড় প্রতিষ্ঠানের জন্য",
-      features: ["আনলিমিটেড ছাত্র", "আনলিমিটেড ইউজার", "এসএমএস ১০,০০০", "কাস্টম ডোমেইন", "ডেডিকেটেড সাপোর্ট"],
+      features: ["৫০০ ছাত্র", "৩০ শিক্ষক", "১৫ স্টাফ", "এসএমএস ১০,০০০", "কাস্টম ডোমেইন", "ডেডিকেটেড সাপোর্ট"],
       icon: "Crown",
       isPopular: false,
       badgeText: "সবচেয়ে জনপ্রিয়",
@@ -67,7 +81,7 @@ const plansController = {
         .find({ isActive: { $ne: false } })
         .sort({ order: 1, created_at: 1 })
         .toArray();
-      res.status(200).json({ success: true, data: plans });
+      res.status(200).json({ success: true, data: plans.map(normalizePlanDocument) });
     } catch (error) {
       console.error("Get Public Plans Error:", error);
       res.status(500).json({ success: false, message: "Internal server error" });
@@ -86,7 +100,7 @@ const plansController = {
         .find()
         .sort({ order: 1, created_at: 1 })
         .toArray();
-      res.status(200).json({ success: true, data: plans });
+      res.status(200).json({ success: true, data: plans.map(normalizePlanDocument) });
     } catch (error) {
       console.error("Get All Plans Error:", error);
       res.status(500).json({ success: false, message: "Internal server error" });
@@ -104,7 +118,7 @@ const plansController = {
       if (!plan) {
         return res.status(404).json({ success: false, message: "Plan not found" });
       }
-      res.status(200).json({ success: true, data: plan });
+      res.status(200).json({ success: true, data: normalizePlanDocument(plan) });
     } catch (error) {
       console.error("Get Plan By ID Error:", error);
       res.status(500).json({ success: false, message: "Internal server error" });
@@ -114,9 +128,12 @@ const plansController = {
   createPlan: async (req, res) => {
     const {
       name,
+      slug,
       priceMonthly,
       priceYearly,
       studentLimit,
+      teacherLimit,
+      staffLimit,
       description,
       features,
       icon,
@@ -137,9 +154,12 @@ const plansController = {
     try {
       const newPlan = {
         name: name.trim(),
+        slug: normalizePlanSlug(name, slug),
         priceMonthly: Number(priceMonthly),
         priceYearly: Number(priceYearly),
-        studentLimit: Number(studentLimit),
+        studentLimit: normalizeLimit(studentLimit, 100),
+        teacherLimit: normalizeLimit(teacherLimit, 10),
+        staffLimit: normalizeLimit(staffLimit, 5),
         description: description || "",
         features: Array.isArray(features) ? features : [],
         icon: icon || "Rocket",
@@ -155,7 +175,7 @@ const plansController = {
       res.status(201).json({
         success: true,
         message: "Plan created successfully",
-        data: { ...newPlan, _id: result.insertedId }
+        data: normalizePlanDocument({ ...newPlan, _id: result.insertedId })
       });
     } catch (error) {
       console.error("Create Plan Error:", error);
@@ -167,9 +187,12 @@ const plansController = {
     const { id } = req.params;
     const {
       name,
+      slug,
       priceMonthly,
       priceYearly,
       studentLimit,
+      teacherLimit,
+      staffLimit,
       description,
       features,
       icon,
@@ -188,10 +211,18 @@ const plansController = {
         updated_at: new Date()
       };
 
-      if (name) updateData.name = name.trim();
+      if (name) {
+        updateData.name = name.trim();
+        if (slug === undefined) {
+          updateData.slug = normalizePlanSlug(name);
+        }
+      }
+      if (slug !== undefined) updateData.slug = normalizePlanSlug(name || "", slug);
       if (priceMonthly !== undefined) updateData.priceMonthly = Number(priceMonthly);
       if (priceYearly !== undefined) updateData.priceYearly = Number(priceYearly);
-      if (studentLimit !== undefined) updateData.studentLimit = Number(studentLimit);
+      if (studentLimit !== undefined) updateData.studentLimit = normalizeLimit(studentLimit, 100);
+      if (teacherLimit !== undefined) updateData.teacherLimit = normalizeLimit(teacherLimit, 10);
+      if (staffLimit !== undefined) updateData.staffLimit = normalizeLimit(staffLimit, 5);
       if (description !== undefined) updateData.description = description;
       if (features !== undefined) updateData.features = Array.isArray(features) ? features : [];
       if (icon !== undefined) updateData.icon = icon || "Rocket";
@@ -211,7 +242,11 @@ const plansController = {
         return res.status(404).json({ success: false, message: "Plan not found" });
       }
 
-      res.status(200).json({ success: true, message: "Plan updated successfully", data: updatedDoc });
+      res.status(200).json({
+        success: true,
+        message: "Plan updated successfully",
+        data: normalizePlanDocument(updatedDoc)
+      });
     } catch (error) {
       console.error("Update Plan Error:", error);
       res.status(500).json({ success: false, message: "Internal server error" });

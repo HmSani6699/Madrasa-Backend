@@ -5,23 +5,13 @@ const {
   getNextMadrasaCode,
   ensureAllMadrasaCodes
 } = require(`${root}/services/madrasaCode.service`);
+const {
+  findPlan,
+  buildMadrasaSubscription,
+  resolveMadrasaEntitlements,
+  getMadrasaUsageCounts
+} = require(`${root}/services/subscription.service`);
 const { ObjectId } = require("mongodb");
-
-const getSubscriptionDefaults = (plan, billingCycle) => {
-  const normPlan = (plan || "basic").toLowerCase();
-  const normCycle = (billingCycle || "monthly").toLowerCase();
-
-  let studentLimit = 150;
-  if (normPlan === "standard") studentLimit = 350;
-  else if (normPlan === "premium") studentLimit = 500;
-
-  let price = 999;
-  if (normPlan === "basic") price = normCycle === "monthly" ? 999 : 9990;
-  else if (normPlan === "standard") price = normCycle === "monthly" ? 1499 : 14990;
-  else if (normPlan === "premium") price = normCycle === "monthly" ? 1999 : 19990;
-
-  return { studentLimit, price };
-};
 
 const madrasaController = {
   createMadrasa: async (req, res) => {
@@ -31,9 +21,17 @@ const madrasaController = {
       adminName,
       adminEmail,
       adminPassword,
+      phone,
+      planId,
       plan,
       billingCycle,
       price,
+      addonPrice,
+      addons,
+      extraStudents,
+      extraTeachers,
+      extraStaff,
+      studentLimit,
       nextBillingDate,
       statusMessage
     } = req.body;
@@ -60,20 +58,25 @@ const madrasaController = {
         return res.status(400).json({ success: false, message: "User with this email already exists." });
       }
 
-      // 2. Prepare Subscription Defaults
-      const selectedPlan = plan || "basic";
-      const selectedCycle = billingCycle || "monthly";
-      const defaults = getSubscriptionDefaults(selectedPlan, selectedCycle);
-      const finalPrice = price !== undefined && price !== null ? Number(price) : defaults.price;
-      const finalStudentLimit = req.body.studentLimit !== undefined && req.body.studentLimit !== null ? Number(req.body.studentLimit) : defaults.studentLimit;
-
-      let finalBillingDate;
-      if (nextBillingDate) {
-        finalBillingDate = new Date(nextBillingDate);
-      } else {
-        const days = selectedCycle.toLowerCase() === "yearly" ? 365 : 30;
-        finalBillingDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-      }
+      // 2. Resolve dynamic plan & per-madrasa add-ons
+      const planDoc = await findPlan(db, { planId, plan: plan || "basic" });
+      const { planLabel, subscription } = buildMadrasaSubscription({
+        planDoc,
+        input: {
+          planId,
+          plan: plan || "basic",
+          billingCycle,
+          price,
+          addonPrice,
+          addons,
+          extraStudents,
+          extraTeachers,
+          extraStaff,
+          studentLimit,
+          nextBillingDate,
+          status: "active"
+        }
+      });
 
       // 3. Assign unique sequential madrasa code & create payload
       await ensureAllMadrasaCodes(db);
@@ -88,16 +91,8 @@ const madrasaController = {
         contact_email: adminEmail,
         status: "Active", // Active, Suspended, Blocked
         statusMessage: statusMessage || "",
-        plan: selectedPlan.charAt(0).toUpperCase() + selectedPlan.slice(1).toLowerCase(), // E.g., Basic, Standard, Premium (backward compatibility)
-        subscription: {
-          plan: selectedPlan.toLowerCase(),
-          billingCycle: selectedCycle.toLowerCase(),
-          price: finalPrice,
-          studentLimit: finalStudentLimit,
-          status: "active",
-          startDate: new Date(),
-          nextBillingDate: finalBillingDate
-        },
+        plan: planLabel,
+        subscription,
         created_at: new Date(),
         updated_at: new Date()
       };
@@ -110,6 +105,7 @@ const madrasaController = {
       const userPayload = {
         username: adminName,
         email: adminEmail,
+        phone: phone || "",
         password: hashedPassword,
         role: "admin",
         madrasa_id: madrasaId,
@@ -147,28 +143,45 @@ const madrasaController = {
       await ensureAllMadrasaCodes(db);
       const madrasas = await db.collection("madrasas").find().toArray();
 
-      // Enhance madrasas with dynamic statistics (student count and admin user details)
-      const enhancedMadrasas = await Promise.all(madrasas.map(async (m) => {
-        const studentCount = await db.collection("students").countDocuments({ madrasa_id: m._id });
-        const adminUser = await db.collection("users").findOne({ madrasa_id: m._id, role: "admin" });
+      // Enhance madrasas with dynamic statistics (students, teachers, staff, entitlements, and admin details)
+      const enhancedMadrasas = await Promise.all(
+        madrasas.map(async (m) => {
+          const [usage, entitlements, adminUser] = await Promise.all([
+            getMadrasaUsageCounts(db, m._id),
+            resolveMadrasaEntitlements(db, m),
+            db.collection("users").findOne({ madrasa_id: m._id, role: "admin" })
+          ]);
 
-        // Ensure plan is nicely capitalized for frontend
-        let planLabel = m.plan;
-        if (m.subscription && m.subscription.plan) {
-          planLabel = m.subscription.plan.charAt(0).toUpperCase() + m.subscription.plan.slice(1).toLowerCase();
-        }
-        if (!planLabel) planLabel = "Basic";
-
-        return {
-          ...m,
-          students: studentCount,
-          location: m.address || "N/A",
-          admin: adminUser ? adminUser.username : "N/A",
-          email: adminUser ? adminUser.email : m.contact_email || "N/A",
-          phone: adminUser ? adminUser.phone || "N/A" : "N/A",
-          plan: planLabel
-        };
-      }));
+          return {
+            ...m,
+            students: usage.students,
+            teachers: usage.teachers,
+            staff: usage.staff,
+            location: m.address || "N/A",
+            admin: adminUser ? adminUser.username : "N/A",
+            email: adminUser ? adminUser.email : m.contact_email || "N/A",
+            phone: adminUser ? adminUser.phone || "N/A" : "N/A",
+            plan: entitlements.planName,
+            subscription: {
+              ...(m.subscription || {}),
+              planId: entitlements.planId,
+              plan: entitlements.planName,
+              planSlug: entitlements.planSlug,
+              billingCycle: entitlements.billingCycle,
+              basePrice: entitlements.basePrice,
+              addonPrice: entitlements.addonPrice,
+              price: entitlements.price,
+              baseLimits: entitlements.baseLimits,
+              addons: entitlements.addons,
+              studentLimit: entitlements.limits.students,
+              teacherLimit: entitlements.limits.teachers,
+              staffLimit: entitlements.limits.staff,
+              nextBillingDate: entitlements.nextBillingDate,
+              status: entitlements.status
+            }
+          };
+        })
+      );
 
       res.status(200).json({ success: true, data: enhancedMadrasas });
     } catch (error) {
@@ -179,9 +192,28 @@ const madrasaController = {
 
   updateMadrasa: async (req, res) => {
     const { id } = req.params;
-    const { name, address, status, statusMessage, plan, billingCycle, price, nextBillingDate, studentLimit } = req.body;
+    const {
+      name,
+      address,
+      status,
+      statusMessage,
+      planId,
+      plan,
+      billingCycle,
+      price,
+      addonPrice,
+      addons,
+      extraStudents,
+      extraTeachers,
+      extraStaff,
+      nextBillingDate,
+      studentLimit
+    } = req.body;
     const { db } = await mongoConnect();
     try {
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({ success: false, message: "Invalid Madrasa ID" });
+      }
       const madrasaId = new ObjectId(id);
       const existingMadrasa = await db.collection("madrasas").findOne({ _id: madrasaId });
 
@@ -194,35 +226,56 @@ const madrasaController = {
       };
 
       if (name) updateData.name = name;
-      if (address) updateData.address = address;
+      if (address !== undefined) updateData.address = address;
       if (statusMessage !== undefined) updateData.statusMessage = statusMessage;
 
       if (status) {
-        // Normalize status: "Active" / "Suspended" / "Blocked"
         const formattedStatus = status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
         updateData.status = formattedStatus;
         updateData["subscription.status"] = status.toLowerCase();
       }
 
-      // If subscription fields are provided, recalculate capacity limits and standard pricing
-      if (plan || billingCycle || price !== undefined || nextBillingDate || studentLimit !== undefined) {
+      const hasSubscriptionChange =
+        planId !== undefined ||
+        plan !== undefined ||
+        billingCycle !== undefined ||
+        price !== undefined ||
+        addonPrice !== undefined ||
+        addons !== undefined ||
+        extraStudents !== undefined ||
+        extraTeachers !== undefined ||
+        extraStaff !== undefined ||
+        studentLimit !== undefined;
+
+      if (hasSubscriptionChange) {
         const currentSub = existingMadrasa.subscription || {};
-        const newPlan = plan || currentSub.plan || "basic";
-        const newBillingCycle = billingCycle || currentSub.billingCycle || "monthly";
+        const lookupPlanId = planId !== undefined ? planId : currentSub.planId;
+        const lookupPlanName = plan !== undefined ? plan : currentSub.plan || existingMadrasa.plan;
+        const planDoc = await findPlan(db, { planId: lookupPlanId, plan: lookupPlanName });
 
-        const defaults = getSubscriptionDefaults(newPlan, newBillingCycle);
-        const finalPrice = price !== undefined && price !== null ? Number(price) : defaults.price;
-        const finalLimit = studentLimit !== undefined && studentLimit !== null ? Number(studentLimit) : defaults.studentLimit;
+        const { planLabel, subscription } = buildMadrasaSubscription({
+          planDoc,
+          existingSub: currentSub,
+          input: {
+            planId: lookupPlanId,
+            plan: lookupPlanName,
+            billingCycle,
+            price,
+            addonPrice,
+            addons,
+            extraStudents,
+            extraTeachers,
+            extraStaff,
+            studentLimit,
+            nextBillingDate,
+            status: status ? status.toLowerCase() : currentSub.status
+          }
+        });
 
-        updateData.plan = newPlan.charAt(0).toUpperCase() + newPlan.slice(1).toLowerCase();
-        updateData["subscription.plan"] = newPlan.toLowerCase();
-        updateData["subscription.billingCycle"] = newBillingCycle.toLowerCase();
-        updateData["subscription.price"] = finalPrice;
-        updateData["subscription.studentLimit"] = finalLimit;
-
-        if (nextBillingDate) {
-          updateData["subscription.nextBillingDate"] = new Date(nextBillingDate);
-        }
+        updateData.plan = planLabel;
+        updateData.subscription = subscription;
+      } else if (nextBillingDate) {
+        updateData["subscription.nextBillingDate"] = new Date(nextBillingDate);
       }
 
       const result = await db.collection("madrasas").findOneAndUpdate(
