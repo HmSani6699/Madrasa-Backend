@@ -33,7 +33,12 @@ const admissionSchema = Joi.object({
         contact: Joi.string().required(),
         motherContact: Joi.string().allow(""),
         email: Joi.string().email().allow(""),
-        address: Joi.string().required(),
+        address: Joi.string().allow(""),
+        presentAddress: Joi.string().allow(""),
+        permanentAddress: Joi.string().allow(""),
+        localGuardianName: Joi.string().allow(""),
+        localGuardianOccupation: Joi.string().allow(""),
+        localGuardianRelation: Joi.string().allow(""),
         fatherPhoto: Joi.string().allow(""),
         motherPhoto: Joi.string().allow(""),
         guardianNID: Joi.string().allow("")
@@ -84,6 +89,16 @@ const createAdmission = async (req, res) => {
         const { db } = await mongoConnect();
 
         const payload = req.body;
+        const normalizedGuardian = {
+            ...payload.guardian,
+            presentAddress: payload.guardian?.presentAddress || payload.guardian?.address || "",
+            permanentAddress: payload.guardian?.permanentAddress || payload.guardian?.address || "",
+            address:
+                payload.guardian?.address ||
+                payload.guardian?.presentAddress ||
+                payload.guardian?.permanentAddress ||
+                "",
+        };
         const madrasaId = req.user.madrasa_id ? new ObjectId(req.user.madrasa_id) : null;
         let guardianId = null;
         let guardianUserId = null;
@@ -135,7 +150,7 @@ const createAdmission = async (req, res) => {
             if (!payload.guardian_id) {
                 await db.collection("parents").updateOne(
                     { _id: guardianId },
-                    { $set: { ...payload.guardian, updated_at: Date.now() } }
+                    { $set: { ...normalizedGuardian, updated_at: Date.now() } }
                 );
             }
 
@@ -163,7 +178,7 @@ const createAdmission = async (req, res) => {
 
             // Create new Guardian Profile
             const guardianData = {
-                ...payload.guardian,
+                ...normalizedGuardian,
                 userId: guardianUserId,
                 madrasa_id: madrasaId,
                 created_at: Date.now(),
@@ -283,6 +298,16 @@ const updateAdmission = async (req, res) => {
     try {
         const { db } = await mongoConnect();
         const payload = req.body;
+        const normalizedGuardian = {
+            ...payload.guardian,
+            presentAddress: payload.guardian?.presentAddress || payload.guardian?.address || "",
+            permanentAddress: payload.guardian?.permanentAddress || payload.guardian?.address || "",
+            address:
+                payload.guardian?.address ||
+                payload.guardian?.presentAddress ||
+                payload.guardian?.permanentAddress ||
+                "",
+        };
         const madrasaId = req.user.madrasa_id ? new ObjectId(req.user.madrasa_id) : null;
         const guardianId = payload.guardianId ? new ObjectId(payload.guardianId) : null;
 
@@ -290,9 +315,19 @@ const updateAdmission = async (req, res) => {
 
         // 1. Update Guardian
         if (payload.guardian) {
+            const normalizedGuardian = {
+                ...payload.guardian,
+                presentAddress: payload.guardian.presentAddress || payload.guardian.address || "",
+                permanentAddress: payload.guardian.permanentAddress || payload.guardian.address || "",
+                address:
+                    payload.guardian.address ||
+                    payload.guardian.presentAddress ||
+                    payload.guardian.permanentAddress ||
+                    "",
+            };
             await db.collection("parents").updateOne(
                 { _id: guardianId, madrasa_id: madrasaId },
-                { $set: { ...payload.guardian, updated_at: Date.now() } }
+                { $set: { ...normalizedGuardian, updated_at: Date.now() } }
             );
         }
 

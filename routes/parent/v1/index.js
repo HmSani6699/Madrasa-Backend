@@ -18,6 +18,11 @@ const parentSchema = Joi.object({
   motherContact: Joi.string().allow(""),
   email: Joi.string().email().allow(""),
   address: Joi.string().required(),
+  presentAddress: Joi.string().allow(""),
+  permanentAddress: Joi.string().allow(""),
+  localGuardianName: Joi.string().allow(""),
+  localGuardianOccupation: Joi.string().allow(""),
+  localGuardianRelation: Joi.string().allow(""),
 
   // Documents / Photos
   fatherPhoto: Joi.string().allow(""),

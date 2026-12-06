@@ -1160,12 +1160,28 @@ const getHomeworkEvaluation = async (req, res) => {
     const students = await db.collection("students").find(studentQuery).sort({ roll_number: 1, firstName: 1 }).toArray();
     const evalMap = new Map((hw.evaluations || []).map((e) => [String(e.student_id), e]));
 
+    const missingPhotoUserIds = students
+      .filter((st) => !(st.photo || st.image || st.avatar))
+      .map((st) => toObjectId(st.userId))
+      .filter(Boolean);
+    const linkedUsers = missingPhotoUserIds.length
+      ? await db
+          .collection("users")
+          .find({ _id: { $in: missingPhotoUserIds } }, { projection: { avatar: 1, photo: 1 } })
+          .toArray()
+      : [];
+    const userPhotoMap = new Map(
+      linkedUsers.map((u) => [u._id.toString(), u.avatar || u.photo || ""])
+    );
+
     const rows = students.map((st) => {
       const ev = evalMap.get(st._id.toString());
+      const userPhoto = st.userId ? userPhotoMap.get(String(st.userId)) || "" : "";
       return {
         student_id: st._id.toString(),
         name: [st.firstName, st.lastName].filter(Boolean).join(" ").trim() || st.name || "Student",
         roll: st.roll_number || "—",
+        photo: st.photo || st.image || st.avatar || userPhoto || "",
         status: ev?.status || "Pending",
         remarks: ev?.remarks || "",
       };
