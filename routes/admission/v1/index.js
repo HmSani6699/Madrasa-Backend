@@ -25,6 +25,8 @@ const admissionSchema = Joi.object({
     academicYear: Joi.string().required(),
     admissionDate: Joi.date().required(),
     position: Joi.string().allow(""),
+    admissionExamName: Joi.string().allow("", null).optional(),
+    admissionExamResult: Joi.string().allow("", null).optional(),
     guardian: Joi.object({
         fatherName: Joi.string().required(),
         motherName: Joi.string().required(),
@@ -236,6 +238,8 @@ const createAdmission = async (req, res) => {
                 madrasa_id: madrasaId,
                 academicYear: payload.academicYear,
                 admissionDate: payload.admissionDate,
+                admissionExamName: payload.admissionExamName || "",
+                admissionExamResult: payload.admissionExamResult || "",
                 admissionStatus: "Active",
                 roll_number: student.roll_number || "",
                 class_id: student.class_id || null,
@@ -347,7 +351,16 @@ const updateAdmission = async (req, res) => {
                     }
                     await db.collection("students").updateOne(
                         { _id: new ObjectId(_id), madrasa_id: madrasaId },
-                        { $set: { ...updateData, updated_at: Date.now() } }
+                        {
+                            $set: {
+                                ...updateData,
+                                ...(payload.academicYear !== undefined ? { academicYear: payload.academicYear } : {}),
+                                ...(payload.admissionDate !== undefined ? { admissionDate: payload.admissionDate } : {}),
+                                ...(payload.admissionExamName !== undefined ? { admissionExamName: payload.admissionExamName } : {}),
+                                ...(payload.admissionExamResult !== undefined ? { admissionExamResult: payload.admissionExamResult } : {}),
+                                updated_at: Date.now()
+                            }
+                        }
                     );
                     const updatedStudent = await db.collection("students").findOne({
                         _id: new ObjectId(_id),
