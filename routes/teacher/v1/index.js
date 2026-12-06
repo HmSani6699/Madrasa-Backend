@@ -9,6 +9,7 @@ const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const authService = require(`${root}/services/auth.service`);
+const { getPanelNoticeFeed } = require(`${root}/routes/events/v1/helpers`);
 
 router.use(authMiddleware);
 router.use(tenantMiddleware);
@@ -156,14 +157,15 @@ const resolveTeacherContext = async (db, reqUser) => {
 
 const updateProfileSchema = Joi.object({
   name: Joi.string().trim().min(1).max(120).optional(),
-  phone: Joi.string().trim().min(4).max(30).optional(),
-  email: Joi.string().trim().email({ tlds: false }).allow("").optional(),
-  address: Joi.string().trim().allow("").max(500).optional(),
-  bloodGroup: Joi.string().trim().allow("").max(20).optional(),
+  phone: Joi.string().trim().allow("", null).max(30).optional(),
+  email: Joi.string().trim().email({ tlds: false }).allow("", null).optional(),
+  address: Joi.string().trim().allow("", null).max(500).optional(),
+  bloodGroup: Joi.string().trim().allow("", null).max(20).optional(),
   dob: Joi.string().allow("", null).optional(),
-  qualification: Joi.string().trim().allow("").max(200).optional(),
-  totalExperience: Joi.string().trim().allow("").max(100).optional(),
+  qualification: Joi.string().trim().allow("", null).max(200).optional(),
+  totalExperience: Joi.string().trim().allow("", null).max(100).optional(),
   photo: Joi.string().allow("", null).optional(),
+  signature: Joi.string().allow("", null).optional(),
   facebook: Joi.string().allow("", null).optional(),
   twitter: Joi.string().allow("", null).optional(),
   linkedin: Joi.string().allow("", null).optional(),
@@ -379,7 +381,25 @@ const getTeacherOverview = async (req, res) => {
       : [];
     const examNameMap = Object.fromEntries(examNames.map((e) => [e._id.toString(), e.name]));
 
+    const adminEventsNotices = await getPanelNoticeFeed(db, {
+      madrasaId: req.user.madrasa_id,
+      role: req.user.role || "teacher",
+      limit: 5,
+    });
+
     const notices = [
+      ...adminEventsNotices.map((item) => ({
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        date: item.date || item.created_at,
+        time: item.time,
+        location: item.location,
+        type: item.type,
+        kind: item.kind,
+        priority: item.priority,
+        status: item.status,
+      })),
       ...upcomingExams.map((ex) => ({
         id: ex._id.toString(),
         title: examNameMap[String(ex.exam_name_id)] || "আসন্ন পরীক্ষা",
@@ -396,7 +416,7 @@ const getTeacherOverview = async (req, res) => {
         type: "Notice",
         priority: "medium",
       })),
-    ].slice(0, 5);
+    ].slice(0, 6);
 
     const presentToday = todayAttendance.filter((a) => a.status === "Present" || a.status === "Late").length;
     const absentToday = todayAttendance.filter((a) => a.status === "Absent").length;
@@ -513,6 +533,7 @@ const getTeacherProfile = async (req, res) => {
               email: staff.email || dbUser?.email || "",
               address: staff.address || "",
               photo: staff.photo || "",
+              signature: staff.signature || dbUser?.signature || "",
               socialLinks: staff.socialLinks || {},
               paymentDetails: staff.paymentDetails || {},
               status: staff.status || "Active",
@@ -524,6 +545,8 @@ const getTeacherProfile = async (req, res) => {
               phone: dbUser?.phone || "",
               role: req.user.role,
               designation: req.user.role === "admin" ? "অ্যাডমিন" : "শিক্ষক",
+              photo: dbUser?.photo || dbUser?.avatar || "",
+              signature: dbUser?.signature || "",
               status: "Active",
             },
         stats: {
@@ -546,7 +569,26 @@ const updateTeacherProfile = async (req, res) => {
     const { dbUser, staff } = await resolveTeacherContext(db, req.user);
 
     if (!staff) {
-      return res.status(404).json({ success: false, message: "শিক্ষকের স্টাফ প্রোফাইল পাওয়া যায়নি" });
+      if (!dbUser) {
+        return res.status(404).json({ success: false, message: "শিক্ষকের স্টাফ প্রোফাইল পাওয়া যায়নি" });
+      }
+      const userUpdates = { updated_at: Date.now() };
+      if (req.body.name !== undefined) userUpdates.name = req.body.name;
+      if (req.body.email !== undefined) userUpdates.email = req.body.email;
+      if (req.body.phone !== undefined) userUpdates.phone = req.body.phone;
+      if (req.body.photo !== undefined) {
+        userUpdates.avatar = req.body.photo || "";
+        userUpdates.photo = req.body.photo || "";
+      }
+      if (req.body.signature !== undefined) {
+        userUpdates.signature = req.body.signature || "";
+      }
+      await db.collection("users").updateOne({ _id: dbUser._id }, { $set: userUpdates });
+
+      return res.status(200).json({
+        success: true,
+        message: "প্রোফাইল সফলভাবে হালনাগাদ করা হয়েছে",
+      });
     }
 
     const { facebook, twitter, linkedin, ...rest } = req.body;
@@ -570,6 +612,9 @@ const updateTeacherProfile = async (req, res) => {
       if (req.body.photo !== undefined) {
         userUpdates.avatar = req.body.photo || "";
         userUpdates.photo = req.body.photo || "";
+      }
+      if (req.body.signature !== undefined) {
+        userUpdates.signature = req.body.signature || "";
       }
       await db.collection("users").updateOne({ _id: dbUser._id }, { $set: userUpdates });
     }
@@ -1495,7 +1540,7 @@ const getTeacherNotices = async (req, res) => {
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
     const { staff } = await resolveTeacherContext(db, req.user);
 
-    const [exams, examNames, smsLogs] = await Promise.all([
+    const [exams, examNames, smsLogs, adminEventsNotices] = await Promise.all([
       db.collection("exams").find({ madrasa_id: madrasaFilter }).sort({ start_date: -1 }).limit(15).toArray(),
       db.collection("exam_names").find({ madrasa_id: madrasaFilter }).toArray(),
       db
@@ -1510,11 +1555,30 @@ const getTeacherNotices = async (req, res) => {
         .sort({ created_at: -1 })
         .limit(20)
         .toArray(),
+      getPanelNoticeFeed(db, {
+        madrasaId: req.user.madrasa_id,
+        role: req.user.role || "teacher",
+        includeCompleted: true,
+        limit: 30,
+      }),
     ]);
 
     const examNameMap = Object.fromEntries(examNames.map((e) => [e._id.toString(), e.name]));
 
     const notices = [
+      ...adminEventsNotices.map((item) => ({
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        date: item.date || item.created_at,
+        time: item.time,
+        location: item.location,
+        attendees: item.attendees,
+        type: item.type,
+        kind: item.kind,
+        priority: item.priority,
+        status: item.status,
+      })),
       ...smsLogs.map((s) => ({
         id: s._id.toString(),
         title: s.title || "মাদ্রাসা বিজ্ঞপ্তি / এসএমএস",
@@ -1646,7 +1710,7 @@ const sendTeacherMessage = async (req, res) => {
 const getTeacherSalary = async (req, res) => {
   try {
     const { db } = await mongoConnect();
-    const { staff } = await resolveTeacherContext(db, req.user);
+    const { dbUser, staff } = await resolveTeacherContext(db, req.user);
     const selectedYear = parseInt(req.query.year, 10) || getBangladeshNow().getFullYear();
 
     if (!staff) {
@@ -1725,6 +1789,7 @@ const getTeacherSalary = async (req, res) => {
           employeeID: staff.employeeID || "",
           designation: staff.designation || "শিক্ষক",
           department: staff.department || "",
+          signature: staff.signature || dbUser?.signature || "",
           status: staff.status || "Active",
         },
         salarySetup: salarySetup || null,

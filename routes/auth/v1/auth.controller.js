@@ -16,8 +16,15 @@ const buildAuthSessionPayload = async (db, user) => {
   const madrasaObjectId = toObjectId(user.madrasa_id);
 
   let madrasa = null;
+  let sharedPortalSettings = null;
   if (madrasaObjectId) {
-    madrasa = await db.collection("madrasas").findOne({ _id: madrasaObjectId });
+    [madrasa, sharedPortalSettings] = await Promise.all([
+      db.collection("madrasas").findOne({ _id: madrasaObjectId }),
+      db.collection("portal_settings").findOne(
+        { madrasa_id: { $in: [madrasaObjectId, madrasaObjectId.toString()] } },
+        { projection: { "profile.adminName": 1, "profile.adminPhoto": 1, "profile.adminSignature": 1, "profile.designation": 1 } }
+      )
+    ]);
     if (madrasa && !madrasa.madrasa_code) {
       madrasa = await ensureSingleMadrasaCode(db, madrasa);
     }
@@ -25,6 +32,9 @@ const buildAuthSessionPayload = async (db, user) => {
       const entitlements = await resolveMadrasaEntitlements(db, madrasa);
       madrasa = {
         ...madrasa,
+        adminSignature: sharedPortalSettings?.profile?.adminSignature || "",
+        adminName: sharedPortalSettings?.profile?.adminName || "",
+        adminDesignation: sharedPortalSettings?.profile?.designation || "",
         plan: entitlements.planName,
         subscription: {
           ...(madrasa.subscription || {}),
@@ -55,6 +65,7 @@ const buildAuthSessionPayload = async (db, user) => {
     phone: user.phone || "",
     avatar: user.avatar || user.photo || "",
     photo: user.photo || user.avatar || "",
+    signature: user.signature || "",
     role,
     madrasa_id: user.madrasa_id,
     madrasa_slug: madrasa ? madrasa.slug : "",
@@ -100,6 +111,7 @@ const buildAuthSessionPayload = async (db, user) => {
       userPayload.fatherPhoto = parent.fatherPhoto || "";
       userPayload.motherPhoto = parent.motherPhoto || "";
       userPayload.guardianNID = parent.guardianNID || "";
+      userPayload.signature = parent.signature || user.signature || "";
       userPayload.status = parent.status || "active";
       userPayload.created_at = parent.created_at || user.created_at || null;
 
@@ -182,6 +194,7 @@ const buildAuthSessionPayload = async (db, user) => {
       userPayload.email = studentProfile.email || user.email || "";
       userPayload.avatar = studentPhoto;
       userPayload.photo = studentPhoto;
+      userPayload.signature = studentProfile.signature || user.signature || "";
     }
   } else if (["teacher", "talimat", "accountant", "staff", "admin", "mohtamim"].includes(role)) {
     const refObjectId = toObjectId(user.reference_id);
@@ -194,15 +207,9 @@ const buildAuthSessionPayload = async (db, user) => {
       staffProfile = await db.collection("staff").findOne({ userId: user._id });
     }
 
-    let portalSettings = null;
-    if (["admin", "mohtamim"].includes(role) && madrasaObjectId) {
-      portalSettings = await db.collection("portal_settings").findOne({
-        madrasa_id: { $in: [madrasaObjectId, madrasaObjectId.toString()] }
-      });
-    }
-
-    const portalAdminName = portalSettings?.profile?.adminName || "";
-    const portalAdminPhoto = portalSettings?.profile?.adminPhoto || "";
+    const portalAdminName = sharedPortalSettings?.profile?.adminName || "";
+    const portalAdminPhoto = sharedPortalSettings?.profile?.adminPhoto || "";
+    const portalAdminSignature = sharedPortalSettings?.profile?.adminSignature || "";
 
     if (staffProfile) {
       const resolvedAvatar =
@@ -211,24 +218,40 @@ const buildAuthSessionPayload = async (db, user) => {
         user.photo ||
         (["admin", "mohtamim"].includes(role) ? portalAdminPhoto : "") ||
         "";
+      const resolvedSignature =
+        staffProfile.signature ||
+        user.signature ||
+        (["admin", "mohtamim"].includes(role) ? portalAdminSignature : "") ||
+        "";
       userPayload.staff_id = staffProfile._id;
       userPayload.name = staffProfile.name || user.name || portalAdminName || user.username;
       userPayload.phone = staffProfile.phone || user.phone || "";
       userPayload.email = staffProfile.email || user.email || "";
+      userPayload.designation = staffProfile.designation || (["admin", "mohtamim"].includes(role) ? (sharedPortalSettings?.profile?.designation || "মুহতামিম / অধ্যক্ষ") : "");
+      userPayload.department = staffProfile.department || "";
       userPayload.avatar = resolvedAvatar;
       userPayload.photo = resolvedAvatar;
+      userPayload.signature = resolvedSignature;
     } else {
       const resolvedAvatar =
         user.avatar ||
         user.photo ||
         (["admin", "mohtamim"].includes(role) ? portalAdminPhoto : "") ||
         "";
+      const resolvedSignature =
+        (["admin", "mohtamim"].includes(role) ? portalAdminSignature : "") ||
+        user.signature ||
+        "";
       userPayload.name =
         user.name ||
         (["admin", "mohtamim"].includes(role) ? portalAdminName : "") ||
         user.username;
+      userPayload.designation = ["admin", "mohtamim"].includes(role)
+        ? (sharedPortalSettings?.profile?.designation || "মুহতামিম / অধ্যক্ষ")
+        : "";
       userPayload.avatar = resolvedAvatar;
       userPayload.photo = resolvedAvatar;
+      userPayload.signature = resolvedSignature;
     }
   }
 
@@ -376,6 +399,135 @@ const authController = {
     } catch (error) {
       console.error("Get Profile Error:", error);
       res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  },
+
+  updateProfile: async (req, res) => {
+    const { db } = await mongoConnect();
+    try {
+      const userId = toObjectId(req.user?.userId);
+      if (!userId) {
+        return res.status(401).json({ success: false, message: "Invalid session" });
+      }
+
+      const user = await db.collection("users").findOne({ _id: userId });
+      if (!user) {
+        return res.status(404).json({ success: false, message: "User not found" });
+      }
+
+      const role = authService.normalizeRole(user.role);
+      const { name, phone, email, avatar, photo, signature } = req.body || {};
+
+      const userUpdates = { updated_at: new Date() };
+      if (typeof name === "string" && name.trim()) userUpdates.name = name.trim();
+      if (phone !== undefined) userUpdates.phone = String(phone || "").trim();
+      if (email !== undefined) userUpdates.email = String(email || "").trim();
+
+      const nextPhoto = photo !== undefined ? photo : avatar;
+      if (nextPhoto !== undefined) {
+        const cleanPhoto = typeof nextPhoto === "string" ? nextPhoto.trim() : "";
+        userUpdates.avatar = cleanPhoto;
+        userUpdates.photo = cleanPhoto;
+      }
+
+      if (signature !== undefined) {
+        userUpdates.signature = typeof signature === "string" ? signature.trim() : "";
+      }
+
+      await db.collection("users").updateOne({ _id: userId }, { $set: userUpdates });
+
+      const refId = toObjectId(user.reference_id);
+      if (role === "guardian") {
+        const parentQuery = refId ? { _id: refId } : { userId };
+        const parentUpdates = { updated_at: Date.now() };
+        if (userUpdates.email !== undefined) parentUpdates.email = userUpdates.email;
+        if (userUpdates.signature !== undefined) parentUpdates.signature = userUpdates.signature;
+        await db.collection("parents").updateOne(parentQuery, { $set: parentUpdates });
+      } else if (role === "student") {
+        const studentQuery = refId ? { _id: refId } : { userId };
+        const studentUpdates = { updated_at: Date.now() };
+        if (userUpdates.phone !== undefined) studentUpdates.phone = userUpdates.phone;
+        if (userUpdates.email !== undefined) studentUpdates.email = userUpdates.email;
+        if (nextPhoto !== undefined) studentUpdates.photo = userUpdates.photo;
+        if (userUpdates.signature !== undefined) studentUpdates.signature = userUpdates.signature;
+        await db.collection("students").updateOne(studentQuery, { $set: studentUpdates });
+      } else if (["teacher", "talimat", "accountant", "staff", "admin", "mohtamim"].includes(role)) {
+        const staffQuery = refId ? { _id: refId } : { userId };
+        const staffUpdates = { updated_at: Date.now() };
+        if (userUpdates.name !== undefined) staffUpdates.name = userUpdates.name;
+        if (userUpdates.phone !== undefined) staffUpdates.phone = userUpdates.phone;
+        if (userUpdates.email !== undefined) staffUpdates.email = userUpdates.email;
+        if (nextPhoto !== undefined) staffUpdates.photo = userUpdates.photo;
+        if (userUpdates.signature !== undefined) staffUpdates.signature = userUpdates.signature;
+        await db.collection("staff").updateOne(staffQuery, { $set: staffUpdates });
+
+        if (["admin", "mohtamim"].includes(role) && user.madrasa_id && userUpdates.signature !== undefined) {
+          const madrasaOid = toObjectId(user.madrasa_id);
+          await db.collection("portal_settings").updateOne(
+            { madrasa_id: madrasaOid || user.madrasa_id },
+            {
+              $set: {
+                "profile.adminSignature": userUpdates.signature,
+                updated_at: new Date()
+              }
+            }
+          );
+        }
+      }
+
+      const refreshedUser = await db.collection("users").findOne({ _id: userId });
+      const { userPayload, madrasa, guardianChildren } = await buildAuthSessionPayload(db, refreshedUser);
+
+      res.status(200).json({
+        success: true,
+        message: "প্রোফাইল ও স্বাক্ষর সফলভাবে সংরক্ষণ করা হয়েছে",
+        data: {
+          user: userPayload,
+          madrasa,
+          ...(guardianChildren !== undefined ? { guardianChildren } : {})
+        }
+      });
+    } catch (error) {
+      console.error("Update Profile Error:", error);
+      res.status(500).json({ success: false, message: "প্রোফাইল আপডেট করতে সমস্যা হয়েছে" });
+    }
+  },
+
+  changePassword: async (req, res) => {
+    const { db } = await mongoConnect();
+    try {
+      const userId = toObjectId(req.user?.userId);
+      const { currentPassword, newPassword } = req.body || {};
+      if (!currentPassword || !newPassword || String(newPassword).length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: "সঠিক বর্তমান পাসওয়ার্ড ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন"
+        });
+      }
+
+      const dbUser = await db.collection("users").findOne({ _id: userId });
+      if (!dbUser) {
+        return res.status(404).json({ success: false, message: "User not found" });
+      }
+
+      const isMatch = await authService.comparePassword(currentPassword, dbUser.password);
+      if (!isMatch) {
+        return res.status(400).json({ success: false, message: "বর্তমান পাসওয়ার্ডটি সঠিক নয়" });
+      }
+
+      const hashedPassword = await authService.hashPassword(newPassword);
+      await db.collection("users").updateOne(
+        { _id: dbUser._id },
+        { $set: { password: hashedPassword, updated_at: new Date() } }
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "পাসওয়ার্ড সফলভাবে পরিবর্তন করা হয়েছে"
+      });
+    } catch (error) {
+      console.error("Change Password Error:", error);
+      res.status(500).json({ success: false, message: "পাসওয়ার্ড পরিবর্তন করা যায়নি" });
     }
   }
 };

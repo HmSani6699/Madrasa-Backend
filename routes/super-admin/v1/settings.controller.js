@@ -21,6 +21,7 @@ const formatSafeProfile = (user) => ({
   email: user.email || "",
   phone: user.phone || "",
   avatar: user.avatar || user.photo || "",
+  signature: user.signature || "",
   role: authService.normalizeRole(user.role),
   created_at: user.created_at || null,
   updated_at: user.updated_at || null
@@ -77,7 +78,7 @@ const settingsController = {
 
   updateProfile: async (req, res) => {
     try {
-      const { name, username, phone, avatar } = req.body;
+      const { name, username, phone, avatar, signature } = req.body;
       const trimmedName = String(name || "").trim();
       const trimmedUsername = String(username || "").trim();
       const trimmedPhone = String(phone || "").trim();
@@ -115,6 +116,10 @@ const settingsController = {
         const cleanAvatar = typeof avatar === "string" ? avatar.trim() : "";
         updateFields.avatar = cleanAvatar;
         updateFields.photo = cleanAvatar;
+      }
+
+      if (signature !== undefined) {
+        updateFields.signature = typeof signature === "string" ? signature.trim() : "";
       }
 
       const result = await db.collection("users").updateOne(

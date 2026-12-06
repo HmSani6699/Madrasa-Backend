@@ -484,7 +484,8 @@ const routeDefinitions = [
   ["/api", "donation"],
   ["/api", "ledgerEntry"],
   ["/api", "finance"],
-  ["/api/accounting-reports", "accountingReport"]
+  ["/api/accounting-reports", "accountingReport"],
+  ["/api/events", "events"]
 ];
 
 /* =========================

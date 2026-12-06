@@ -9,6 +9,7 @@ const tenantMiddleware = require(`${root}/middleware/tenantMiddleware`);
 const rbacMiddleware = require(`${root}/middleware/rbacMiddleware`);
 const mongoConnect = require(`${root}/services/mongo-connect`);
 const authService = require(`${root}/services/auth.service`);
+const { getPanelNoticeFeed } = require(`${root}/routes/events/v1/helpers`);
 
 router.use(authMiddleware);
 router.use(tenantMiddleware);
@@ -126,16 +127,17 @@ const pickTargetChild = (children, requestedStudentId) => {
 
 const updateProfileSchema = Joi.object({
   fatherName: Joi.string().trim().min(1).max(120).optional(),
-  motherName: Joi.string().trim().allow("").max(120).optional(),
-  fatherOccupation: Joi.string().trim().allow("").max(120).optional(),
-  motherOccupation: Joi.string().trim().allow("").max(120).optional(),
-  motherContact: Joi.string().trim().allow("").max(30).optional(),
-  emergencyContact: Joi.string().trim().allow("").max(30).optional(),
-  email: Joi.string().trim().email({ tlds: false }).allow("").optional(),
-  address: Joi.string().trim().allow("").max(500).optional(),
-  fatherPhoto: Joi.string().allow("").optional(),
-  motherPhoto: Joi.string().allow("").optional(),
-  guardianNID: Joi.string().allow("").optional(),
+  motherName: Joi.string().trim().allow("", null).max(120).optional(),
+  fatherOccupation: Joi.string().trim().allow("", null).max(120).optional(),
+  motherOccupation: Joi.string().trim().allow("", null).max(120).optional(),
+  motherContact: Joi.string().trim().allow("", null).max(30).optional(),
+  emergencyContact: Joi.string().trim().allow("", null).max(30).optional(),
+  email: Joi.string().trim().email({ tlds: false }).allow("", null).optional(),
+  address: Joi.string().trim().allow("", null).max(500).optional(),
+  fatherPhoto: Joi.string().allow("", null).optional(),
+  motherPhoto: Joi.string().allow("", null).optional(),
+  guardianNID: Joi.string().allow("", null).optional(),
+  signature: Joi.string().allow("", null).optional(),
 });
 
 const changePasswordSchema = Joi.object({
@@ -170,7 +172,7 @@ const getGuardianProfile = async (req, res) => {
   try {
     const { db } = await mongoConnect();
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
 
     if (!parent) {
       return res.status(404).json({ success: false, message: "Guardian profile not found" });
@@ -343,6 +345,7 @@ const getGuardianProfile = async (req, res) => {
           fatherPhoto: parent.fatherPhoto || "",
           motherPhoto: parent.motherPhoto || "",
           guardianNID: parent.guardianNID || "",
+          signature: parent.signature || dbUser?.signature || "",
           status: parent.status || "active",
           created_at: parent.created_at || null,
           updated_at: parent.updated_at || null,
@@ -374,10 +377,13 @@ const updateGuardianProfile = async (req, res) => {
     const updates = { ...req.body, updated_at: Date.now() };
     await db.collection("parents").updateOne({ _id: parent._id }, { $set: updates });
 
-    if (dbUser && req.body.email !== undefined) {
+    if (dbUser && (req.body.email !== undefined || req.body.signature !== undefined)) {
+      const userUpdates = { updated_at: Date.now() };
+      if (req.body.email !== undefined) userUpdates.email = req.body.email;
+      if (req.body.signature !== undefined) userUpdates.signature = req.body.signature || "";
       await db
         .collection("users")
-        .updateOne({ _id: dbUser._id }, { $set: { email: req.body.email, updated_at: Date.now() } });
+        .updateOne({ _id: dbUser._id }, { $set: userUpdates });
     }
 
     const updatedParent = await db.collection("parents").findOne({ _id: parent._id });
@@ -433,7 +439,7 @@ const getGuardianOverview = async (req, res) => {
   try {
     const { db } = await mongoConnect();
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
 
     if (!parent) {
       return res.status(404).json({ success: false, message: "Guardian profile not found" });
@@ -637,7 +643,25 @@ const getGuardianOverview = async (req, res) => {
       : [];
     const examNameMap = Object.fromEntries(examNameDocs.map((en) => [en._id.toString(), en.name]));
 
+    const adminEventsNotices = await getPanelNoticeFeed(db, {
+      madrasaId: req.user.madrasa_id,
+      role: "guardian",
+      limit: 5,
+    });
+
     const notices = [
+      ...adminEventsNotices.map((item) => ({
+        id: item.id,
+        title: item.title,
+        date: item.date || item.created_at,
+        time: item.time,
+        location: item.location,
+        type: item.type,
+        kind: item.kind,
+        priority: item.priority,
+        status: item.status,
+        summary: item.summary,
+      })),
       ...upcomingExams.map((ex) => ({
         id: ex._id.toString(),
         title: examNameMap[String(ex.exam_name_id)] || "আসন্ন পরীক্ষা",
@@ -652,7 +676,7 @@ const getGuardianOverview = async (req, res) => {
         type: "Notice",
         summary: log.message || log.content || "",
       })),
-    ].slice(0, 5);
+    ].slice(0, 6);
 
     const allChildrenSummary = children.map((c) => {
       const cIds = new Set(studentMatchValues(c).map(String));
@@ -1324,7 +1348,7 @@ const getLeaveApplications = async (req, res) => {
   try {
     const { db } = await mongoConnect();
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
     if (!parent) return res.status(404).json({ success: false, message: "Guardian not found" });
 
     const query = {
@@ -1364,7 +1388,7 @@ const getLeaveApplications = async (req, res) => {
 const createLeaveApplication = async (req, res) => {
   try {
     const { db } = await mongoConnect();
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
     if (!parent) return res.status(404).json({ success: false, message: "Guardian not found" });
 
     const { child, denied } = pickTargetChild(children, req.body.student_id);
@@ -1442,7 +1466,7 @@ const getGuardianNotices = async (req, res) => {
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
     const { parent } = await resolveGuardianAndChildren(db, req.user);
 
-    const [exams, examNames, smsLogs] = await Promise.all([
+    const [exams, examNames, smsLogs, adminEventsNotices] = await Promise.all([
       db
         .collection("exams")
         .find({ madrasa_id: madrasaFilter })
@@ -1465,11 +1489,30 @@ const getGuardianNotices = async (req, res) => {
             .limit(20)
             .toArray()
         : [],
+      getPanelNoticeFeed(db, {
+        madrasaId: req.user.madrasa_id,
+        role: "guardian",
+        includeCompleted: true,
+        limit: 30,
+      }),
     ]);
 
     const examNameMap = Object.fromEntries(examNames.map((e) => [e._id.toString(), e.name]));
 
     const notices = [
+      ...adminEventsNotices.map((item) => ({
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        date: item.date || item.created_at,
+        time: item.time,
+        location: item.location,
+        attendees: item.attendees,
+        type: item.type,
+        kind: item.kind,
+        priority: item.priority,
+        status: item.status,
+      })),
       ...smsLogs.map((s) => ({
         id: s._id.toString(),
         title: s.title || "মাদ্রাসা এসএমএস / বিজ্ঞপ্তি",
@@ -1499,7 +1542,7 @@ const getGuardianCommunication = async (req, res) => {
   try {
     const { db } = await mongoConnect();
     const madrasaFilter = getMadrasaFilter(req.user.madrasa_id);
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
     if (!parent) return res.status(404).json({ success: false, message: "Guardian not found" });
 
     const { child } = pickTargetChild(children, req.query.student_id);
@@ -1550,7 +1593,7 @@ const getGuardianCommunication = async (req, res) => {
 const sendGuardianMessage = async (req, res) => {
   try {
     const { db } = await mongoConnect();
-    const { parent, children } = await resolveGuardianAndChildren(db, req.user);
+    const { dbUser, parent, children } = await resolveGuardianAndChildren(db, req.user);
     if (!parent) return res.status(404).json({ success: false, message: "Guardian not found" });
 
     let child = null;

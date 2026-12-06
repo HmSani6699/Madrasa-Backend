@@ -514,9 +514,43 @@ const getPayslip = async (req, res) => {
       return res.status(404).json({ success: false, message: "Payslip record not found." });
     }
 
-    const staff = await db.collection("staff").findOne({ _id: record.staff_id });
-    const madrasa = record.madrasa_id ? await db.collection("madrasas").findOne({ _id: record.madrasa_id }) : null;
-    const transactions = await db.collection("payroll_transactions").find({ monthly_salary_id: record._id }).toArray();
+    const [staff, madrasa, transactions, portalSettings] = await Promise.all([
+      db.collection("staff").findOne({ _id: record.staff_id }),
+      record.madrasa_id ? db.collection("madrasas").findOne({ _id: record.madrasa_id }) : null,
+      db.collection("payroll_transactions").find({ monthly_salary_id: record._id }).toArray(),
+      record.madrasa_id
+        ? db.collection("portal_settings").findOne(
+            { madrasa_id: { $in: [record.madrasa_id, record.madrasa_id.toString()] } },
+            { projection: { "profile.adminSignature": 1, "profile.adminName": 1, "profile.designation": 1 } }
+          )
+        : null,
+    ]);
+
+    let adminSignature = portalSettings?.profile?.adminSignature || "";
+    if (!adminSignature && record.madrasa_id) {
+      const adminUser = await db.collection("users").findOne(
+        { madrasa_id: { $in: [record.madrasa_id, record.madrasa_id.toString()] }, role: { $in: ["admin", "mohtamim"] } },
+        { projection: { signature: 1 } }
+      );
+      adminSignature = adminUser?.signature || "";
+    }
+
+    let accountantSignature = "";
+    const latestTx = transactions?.[transactions.length - 1];
+    if (latestTx?.paid_by && ObjectId.isValid(latestTx.paid_by)) {
+      const payer = await db.collection("users").findOne(
+        { _id: new ObjectId(latestTx.paid_by) },
+        { projection: { signature: 1 } }
+      );
+      accountantSignature = payer?.signature || "";
+    }
+    if (!accountantSignature && record.madrasa_id) {
+      const accUser = await db.collection("users").findOne(
+        { madrasa_id: { $in: [record.madrasa_id, record.madrasa_id.toString()] }, role: "accountant" },
+        { projection: { signature: 1 } }
+      );
+      accountantSignature = accUser?.signature || "";
+    }
 
     res.status(200).json({
       success: true,
@@ -524,7 +558,11 @@ const getPayslip = async (req, res) => {
         payroll: record,
         staff: staff || {},
         madrasa: madrasa || { name: "Madrasatul Madina", address: "Dhaka, Bangladesh" },
-        transactions: transactions || []
+        transactions: transactions || [],
+        adminSignature,
+        adminName: portalSettings?.profile?.adminName || "",
+        adminDesignation: portalSettings?.profile?.designation || "",
+        accountantSignature,
       }
     });
 

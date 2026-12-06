@@ -510,6 +510,11 @@ const buildDynamicPortalPayload = async (db, madrasa) => {
         phone: resolvedPhone,
         adminName: resolvedAdminName,
         adminPhoto: settings?.profile?.adminPhoto || principalStaff?.photo || "",
+        adminSignature:
+          settings?.profile?.adminSignature ||
+          adminUser?.signature ||
+          principalStaff?.signature ||
+          "",
         designation:
           settings?.profile?.designation ||
           principalStaff?.designation ||
@@ -796,6 +801,11 @@ const portalController = {
             userUpdates.avatar = cleanAdminPhoto;
             userUpdates.photo = cleanAdminPhoto;
             staffUpdates.photo = cleanAdminPhoto;
+          }
+          if (profilePayload.adminSignature !== undefined) {
+            const cleanAdminSignature = profilePayload.adminSignature || "";
+            userUpdates.signature = cleanAdminSignature;
+            staffUpdates.signature = cleanAdminSignature;
           }
           if (profilePayload.phone !== undefined) {
             userUpdates.phone = profilePayload.phone || "";

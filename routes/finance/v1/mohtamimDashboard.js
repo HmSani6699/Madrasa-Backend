@@ -1,5 +1,6 @@
 const { ObjectId } = require("mongodb");
 const mongoConnect = require(`${process.cwd()}/services/mongo-connect`);
+const { getPanelNoticeFeed } = require(`${process.cwd()}/routes/events/v1/helpers`);
 
 const MONTH_NAMES_EN = [
   "January",
@@ -639,7 +640,22 @@ const getMohtamimDashboard = async (req, res) => {
         status: ex.status || "Scheduled",
       }));
 
+    const adminEventsNotices = await getPanelNoticeFeed(db, {
+      madrasaId: req.user.madrasa_id,
+      role: req.user.role || "admin",
+      limit: 5,
+    });
+
     const notices = [
+      ...adminEventsNotices.map((item) => ({
+        id: item.id,
+        title: item.title,
+        date: item.date || item.created_at,
+        type: item.kind === "notice" ? "বিজ্ঞপ্তি" : "ইভেন্ট",
+        kind: item.kind,
+        priority: item.priority,
+        summary: item.summary,
+      })),
       ...exams
         .filter((ex) => ex.status === "Ongoing" || ex.status === "Scheduled")
         .slice(0, 3)
@@ -657,7 +673,7 @@ const getMohtamimDashboard = async (req, res) => {
         type: "বিজ্ঞপ্তি",
         priority: "medium",
       })),
-    ].slice(0, 5);
+    ].slice(0, 6);
 
     // Live activity feed merged chronologically
     const rawLogs = [];
