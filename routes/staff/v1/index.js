@@ -40,7 +40,9 @@ const staffSchema = Joi.object({
   dob: Joi.date().allow("", null),
   phone: Joi.string().required(),
   email: Joi.string().email().allow("", null),
-  address: Joi.string().required(),
+  address: Joi.string().allow("", null),
+  presentAddress: Joi.string().allow("", null),
+  permanentAddress: Joi.string().allow("", null),
   photo: Joi.string().allow(null, ""),
 
   // Login Details
@@ -238,7 +240,9 @@ const createStaff = async (req, res) => {
       dob: payload.dob,
       phone: payload.phone,
       email: (payload.email || "").trim(),
-      address: payload.address,
+      address: payload.address || payload.presentAddress || payload.permanentAddress || "",
+      presentAddress: payload.presentAddress || "",
+      permanentAddress: payload.permanentAddress || "",
       photo: payload.photo,
       socialLinks: {
         facebook: payload.facebook,
@@ -413,7 +417,9 @@ const updateStaff = async (req, res) => {
       dob: payload.dob,
       phone: payload.phone,
       email: (payload.email || "").trim(),
-      address: payload.address,
+      address: payload.address || payload.presentAddress || payload.permanentAddress || "",
+      presentAddress: payload.presentAddress || "",
+      permanentAddress: payload.permanentAddress || "",
       photo: payload.photo,
       socialLinks: {
         facebook: payload.facebook,
